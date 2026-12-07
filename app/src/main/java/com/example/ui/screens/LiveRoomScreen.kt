@@ -147,40 +147,42 @@ fun LiveRoomScreen(
   onStopWatchParty: () -> Unit,
   onOpenGamesHub: () -> Unit,
   onOpenDirectChat: (UserProfile) -> Unit,
-  onMicPermissionResult: (Boolean) -> Unit,
+  onMicPermissionResult: (Boolean, Boolean) -> Unit,
   onToggleSpeakerphone: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   BackHandler { onMinimize() }
 
   val context = LocalContext.current
+  var pendingUnmuteAfterPermission by remember { mutableStateOf(false) }
   val micPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
-    onResult = onMicPermissionResult,
-  )
+  ) { granted ->
+    val shouldUnmute = pendingUnmuteAfterPermission
+    pendingUnmuteAfterPermission = false
+    onMicPermissionResult(granted, shouldUnmute)
+  }
 
-  val requestMicPermissionIfNeeded: () -> Unit = {
+  val requestMicPermissionIfNeeded: (Boolean) -> Unit = { unmuteAfterGrant ->
     val granted = ContextCompat.checkSelfPermission(
       context,
       Manifest.permission.RECORD_AUDIO,
     ) == PackageManager.PERMISSION_GRANTED
     if (granted) {
-      onMicPermissionResult(true)
+      onMicPermissionResult(true, unmuteAfterGrant)
     } else {
+      pendingUnmuteAfterPermission = unmuteAfterGrant
       micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
   }
 
-  // Sync permission state when entering room
+  // Sync permission state silently when entering room (do NOT auto-open mic)
   LaunchedEffect(room.id) {
     val granted = ContextCompat.checkSelfPermission(
       context,
       Manifest.permission.RECORD_AUDIO,
     ) == PackageManager.PERMISSION_GRANTED
-    onMicPermissionResult(granted)
-    if (!granted && state.currentUserSeatNumber != null) {
-      micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-    }
+    onMicPermissionResult(granted, false)
   }
   var chatDraft by remember { mutableStateOf("") }
   var showEmojiPicker by remember { mutableStateOf(false) }
@@ -300,7 +302,7 @@ fun LiveRoomScreen(
               color = if (!state.hasMicPermission) GoldCoin.copy(alpha = 0.6f) else EmeraldLive.copy(alpha = 0.45f),
               shape = RoundedCornerShape(50),
             )
-            .clickable(enabled = !state.hasMicPermission) { requestMicPermissionIfNeeded() }
+            .clickable(enabled = !state.hasMicPermission) { requestMicPermissionIfNeeded(false) }
             .padding(horizontal = 10.dp, vertical = 5.dp)
             .testTag("room_voice_status_pill"),
           verticalAlignment = Alignment.CenterVertically,
@@ -365,9 +367,6 @@ fun LiveRoomScreen(
           if (state.isCurrentUserHost && !seat.isHostSeat) {
             hostControlSeat = seat
           } else {
-            if (!state.hasMicPermission && !seat.isOccupied && !seat.isLocked) {
-              requestMicPermissionIfNeeded()
-            }
             onSeatClick(seat.seatNumber)
           }
         },
@@ -385,9 +384,6 @@ fun LiveRoomScreen(
         onQuickTakeSeat = {
           val openSeat = room.seats.firstOrNull { !it.isHostSeat && !it.isOccupied && !it.isLocked }
           if (openSeat != null) {
-            if (!state.hasMicPermission) {
-              requestMicPermissionIfNeeded()
-            }
             onSeatClick(openSeat.seatNumber)
           }
         },
@@ -518,11 +514,10 @@ fun LiveRoomScreen(
         isUserSeated = isUserSeated,
         isMicMuted = state.localMicMuted,
         onToggleMic = {
-          if (!state.hasMicPermission) {
-            requestMicPermissionIfNeeded()
-          }
           if (isUserSeated) {
-            if (state.hasMicPermission) {
+            if (!state.hasMicPermission) {
+              requestMicPermissionIfNeeded(true)
+            } else {
               onToggleMic()
             }
           } else {

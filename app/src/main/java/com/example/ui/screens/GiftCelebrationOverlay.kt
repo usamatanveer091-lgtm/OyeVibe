@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +76,7 @@ import com.example.data.model.ActiveGiftCelebration
 import com.example.data.model.GiftTier
 import com.example.data.model.UserProfile
 import com.example.data.model.VirtualGift
+import com.example.ui.audio.GiftSoundPlayer
 import com.example.ui.components.CurrencyPill
 import com.example.ui.components.UserAvatarCircle
 import com.example.ui.theme.CyberCyan
@@ -88,6 +91,8 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidObsidian
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -408,10 +413,19 @@ fun GiftCelebrationOverlay(
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  DisposableEffect(celebration?.id) {
+    if (celebration != null) {
+      GiftSoundPlayer.playForGift(celebration.gift)
+    }
+    onDispose {
+      GiftSoundPlayer.stop()
+    }
+  }
+
   AnimatedVisibility(
     visible = celebration != null,
-    enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.84f),
-    exit = fadeOut(tween(340)) + scaleOut(targetScale = 0.92f),
+    enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.88f),
+    exit = fadeOut(tween(300)) + scaleOut(targetScale = 0.94f),
     modifier = modifier.fillMaxSize(),
   ) {
     if (celebration != null) {
@@ -419,64 +433,98 @@ fun GiftCelebrationOverlay(
       val giftColor = Color(gift.accentColorHex)
       val isRoyalOrMythic = gift.isLionGift || gift.tier == GiftTier.MYTHIC || gift.tier == GiftTier.LEGENDARY
 
-      val bounceScale = remember(celebration.id) { Animatable(0.28f) }
-      val shockwaveProgress = remember(celebration.id) { Animatable(0f) }
+      // 0.0 -> 0.28: stride/fly in from LEFT; 0.28 -> 0.74: center spotlight (mouth open + roar/blast!); 0.74 -> 1.0: exit RIGHT
+      val stageProgress = remember(celebration.id) { Animatable(0f) }
+      val totalTravelDuration = when {
+        gift.isLionGift || gift.tier == GiftTier.MYTHIC -> 4900
+        gift.tier == GiftTier.LEGENDARY -> 4300
+        else -> 3900
+      }
 
       val infiniteTransition = rememberInfiniteTransition(label = "gift_celebration_live")
       val rotation by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(4600, easing = LinearEasing)),
         label = "sunburst_rotation",
       )
-      val counterRotation by infiniteTransition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(7200, easing = LinearEasing)),
-        label = "ring_counter_rotation",
+      val stridePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(520, easing = LinearEasing)),
+        label = "character_stride",
       )
-      val floatOffset by infiniteTransition.animateFloat(
-        initialValue = -8f,
-        targetValue = 8f,
-        animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "hero_float",
-      )
-      val auraPulse by infiniteTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "aura_pulse",
+      val wavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(680, easing = LinearEasing)),
+        label = "sound_wave",
       )
       val shimmerFraction by infiniteTransition.animateFloat(
         initialValue = -0.5f,
         targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
         label = "banner_shimmer",
       )
 
       LaunchedEffect(celebration.id) {
-        bounceScale.animateTo(
+        stageProgress.animateTo(
           targetValue = 1f,
-          animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow,
-          ),
-        )
-      }
-      LaunchedEffect(celebration.id) {
-        shockwaveProgress.animateTo(
-          targetValue = 1f,
-          animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+          animationSpec = tween(durationMillis = totalTravelDuration, easing = LinearEasing),
         )
       }
 
+      val p = stageProgress.value
+      // Smooth piecewise horizontal trajectory: Left (-0.65w) -> Center (0) -> Right (+0.68w)
+      val horizontalFraction = when {
+        p < 0.26f -> {
+          val t = FastOutSlowInEasing.transform(p / 0.26f)
+          -0.65f + 0.65f * t
+        }
+        p <= 0.74f -> {
+          // Slight heroic step forward while roaring/performing
+          val t = (p - 0.26f) / 0.48f
+          -0.02f + 0.04f * t
+        }
+        else -> {
+          val t = FastOutSlowInEasing.transform((p - 0.74f) / 0.26f)
+          0.02f + 0.68f * t
+        }
+      }
+
+      // Jaw/action opens WIDE during center spotlight (0.22..0.72) with dramatic double roar pulse!
+      val jawOpenAmount = when {
+        p < 0.18f -> 0.15f
+        p < 0.30f -> 0.15f + 0.85f * ((p - 0.18f) / 0.12f)
+        p < 0.56f -> 0.82f + 0.18f * abs(sin(((p - 0.30f) / 0.26f) * PI * 2.0)).toFloat()
+        p < 0.74f -> 1f - 0.8f * ((p - 0.56f) / 0.18f)
+        else -> 0.2f
+      }.coerceIn(0f, 1f)
+
+      val centerSpotlightScale = when {
+        p < 0.26f -> 0.82f + 0.34f * (p / 0.26f)
+        p <= 0.74f -> 1.16f + 0.10f * jawOpenAmount
+        else -> 1.16f - 0.24f * ((p - 0.74f) / 0.26f)
+      }
+
+      val actionCueLabel = when {
+        gift.isLionGift -> "🦁 ROOOAAAR!!"
+        gift.name.contains("Dragon", ignoreCase = true) -> "🔥 FIRE BREATH!!"
+        gift.name.contains("Falcon", ignoreCase = true) -> "⚡ SONIC SWOOP!!"
+        gift.name.contains("Car", ignoreCase = true) -> "🏎️ VROOOOM!!"
+        gift.name.contains("Jet", ignoreCase = true) -> "🚀 BLAST OFF!!"
+        gift.name.contains("Yacht", ignoreCase = true) -> "🛥️ VIP HORN!!"
+        gift.name.contains("Crown", ignoreCase = true) || gift.name.contains("Palace", ignoreCase = true) -> "👑 ROYAL FANFARE!!"
+        else -> "${gift.emoji} STAGE BLAST!!"
+      }
+
       val tierHeadline = when {
-        gift.isLionGift && gift.tier == GiftTier.MYTHIC -> "👑 EMPEROR LION LIVE ENTRANCE"
+        gift.isLionGift && gift.tier == GiftTier.MYTHIC -> "👑 EMPEROR LION LIVE ROAR"
         gift.isLionGift -> "🦁 GOLDEN LION STAGE ROAR"
         gift.tier == GiftTier.MYTHIC -> "💎 MYTHIC VIP TAKEOVER"
         gift.tier == GiftTier.LEGENDARY -> "✨ LEGENDARY STAGE BLAST"
         gift.tier == GiftTier.RARE -> "⚡ VIP STAGE GIFT"
-        else -> "🎁 LIVE ROOM GIFT"
+        else -> "🎁 LIVE STAGE GIFT"
       }
 
       val borderGradient = if (gift.isLionGift || gift.tier == GiftTier.MYTHIC) {
@@ -485,14 +533,14 @@ fun GiftCelebrationOverlay(
         Brush.linearGradient(listOf(GoldCoin, giftColor, CyberCyan))
       }
 
-      Box(
+      BoxWithConstraints(
         modifier = Modifier
           .fillMaxSize()
           .background(
             Brush.radialGradient(
               colors = listOf(
-                giftColor.copy(alpha = if (isRoyalOrMythic) 0.28f else 0.16f),
-                VoidObsidian.copy(alpha = 0.86f),
+                giftColor.copy(alpha = if (isRoyalOrMythic) 0.30f else 0.18f),
+                VoidObsidian.copy(alpha = 0.84f),
                 VoidObsidian.copy(alpha = 0.94f),
               )
             )
@@ -500,15 +548,27 @@ fun GiftCelebrationOverlay(
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
-            onClick = onDismiss,
+            onClick = {
+              GiftSoundPlayer.stop()
+              onDismiss()
+            },
           )
           .testTag("gift_celebration_overlay"),
         contentAlignment = Alignment.Center,
       ) {
+        val containerW = maxWidth
+        // Subtle roar camera shake during peak center action for heavy gifts
+        val shakeX = if (jawOpenAmount > 0.55f && isRoyalOrMythic) {
+          sin(wavePhase * 12.0 * PI).toFloat() * 4f
+        } else 0f
+        val shakeY = if (jawOpenAmount > 0.55f && isRoyalOrMythic) {
+          cos(wavePhase * 10.0 * PI).toFloat() * 3f
+        } else 0f
+
         // Rotating Royal Sunbeams & Starburst Canvas
         Canvas(
           modifier = Modifier
-            .size(370.dp)
+            .size(380.dp)
             .rotate(rotation),
         ) {
           val center = Offset(size.width / 2f, size.height / 2f)
@@ -517,7 +577,7 @@ fun GiftCelebrationOverlay(
           drawCircle(
             brush = Brush.radialGradient(
               colors = listOf(
-                giftColor.copy(alpha = 0.55f),
+                giftColor.copy(alpha = 0.52f),
                 GoldCoin.copy(alpha = 0.22f),
                 Color.Transparent,
               ),
@@ -528,7 +588,6 @@ fun GiftCelebrationOverlay(
             center = center,
           )
 
-          // Sweeping light rays for Lion & high-tier gifts
           val rayCount = if (isRoyalOrMythic) 12 else 8
           val rayAngleStep = 360f / rayCount
           for (i in 0 until rayCount) {
@@ -545,50 +604,31 @@ fun GiftCelebrationOverlay(
             }
             drawPath(
               path = path,
-              color = (if (i % 2 == 0) GoldCoin else giftColor).copy(alpha = 0.14f),
-            )
-          }
-
-          // Orbiting luxury star particles
-          val ringRadius = size.minDimension * 0.42f
-          for (i in 0 until 20) {
-            val angleRad = (i * 18.0) * (Math.PI / 180.0)
-            val dist = if (i % 2 == 0) ringRadius else ringRadius * 0.70f
-            val px = center.x + (cos(angleRad) * dist).toFloat()
-            val py = center.y + (sin(angleRad) * dist).toFloat()
-            drawCircle(
-              color = when (i % 3) {
-                0 -> GoldCoin
-                1 -> CyberCyan
-                else -> ElectricPink
-              },
-              radius = if (i % 2 == 0) 6.5.dp.toPx() else 3.5.dp.toPx(),
-              center = Offset(px, py),
+              color = (if (i % 2 == 0) GoldCoin else giftColor).copy(alpha = 0.15f),
             )
           }
         }
 
-        // Shockwave Pulse Ring Canvas
+        // Expanding Shockwave Ring during center action
         Canvas(modifier = Modifier.size(340.dp)) {
-          val center = Offset(size.width / 2f, size.height / 2f)
-          val maxR = size.minDimension * 0.48f
-          val p1 = shockwaveProgress.value
-          if (p1 < 0.98f) {
+          if (jawOpenAmount > 0.2f) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val maxR = size.minDimension * 0.48f
             drawCircle(
-              color = GoldCoin.copy(alpha = (1f - p1) * 0.7f),
-              radius = (maxR * 0.35f) + (maxR * 0.65f * p1),
+              color = GoldCoin.copy(alpha = jawOpenAmount * 0.55f),
+              radius = maxR * (0.4f + wavePhase * 0.6f),
               center = center,
-              style = Stroke(width = (5.dp.toPx() * (1f - p1)).coerceAtLeast(1f)),
+              style = Stroke(width = 4.dp.toPx()),
             )
           }
         }
 
         Column(
           modifier = Modifier
-            .scale(bounceScale.value)
-            .padding(horizontal = 24.dp),
+            .offset(x = shakeX.dp, y = shakeY.dp)
+            .padding(horizontal = 20.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           // Top Live Tier Crown Badge
           Box(
@@ -597,9 +637,9 @@ fun GiftCelebrationOverlay(
               .background(
                 Brush.horizontalGradient(
                   listOf(
-                    GoldCoin.copy(alpha = 0.25f),
-                    giftColor.copy(alpha = 0.32f),
-                    ElectricPink.copy(alpha = 0.25f),
+                    GoldCoin.copy(alpha = 0.28f),
+                    giftColor.copy(alpha = 0.34f),
+                    ElectricPink.copy(alpha = 0.28f),
                   )
                 )
               )
@@ -615,62 +655,42 @@ fun GiftCelebrationOverlay(
             )
           }
 
-          // Hero Showcase Medallion
+          // Cross-Screen Travelling Live Character / Vehicle / Roaring Lion!
           Box(
-            contentAlignment = Alignment.Center,
             modifier = Modifier
-              .offset(y = floatOffset.dp)
-              .scale(auraPulse),
+              .fillMaxWidth()
+              .height(235.dp),
+            contentAlignment = Alignment.Center,
           ) {
-            // Outer rotating luxury ring
-            Box(
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
               modifier = Modifier
-                .size(if (gift.artworkRes != null) 190.dp else 160.dp)
-                .rotate(counterRotation)
-                .clip(CircleShape)
-                .border(
-                  width = 2.dp,
-                  brush = Brush.sweepGradient(
-                    listOf(GoldCoin, Color.Transparent, ElectricPink, CyberCyan, GoldCoin)
-                  ),
-                  shape = CircleShape,
-                ),
-            )
+                .offset(x = containerW * horizontalFraction)
+                .scale(centerSpotlightScale),
+            ) {
+              LiveAnimatedGiftCharacter(
+                gift = gift,
+                stridePhase = stridePhase,
+                jawOpenAmount = jawOpenAmount,
+                wavePhase = wavePhase,
+              )
+            }
 
-            if (gift.artworkRes != null) {
+            if (jawOpenAmount > 0.35f) {
               Box(
                 modifier = Modifier
-                  .size(168.dp)
-                  .clip(CircleShape)
-                  .background(VoidObsidian)
-                  .border(3.5.dp, borderGradient, CircleShape),
-                contentAlignment = Alignment.Center,
-              ) {
-                Image(
-                  painter = painterResource(id = gift.artworkRes),
-                  contentDescription = gift.name,
-                  contentScale = ContentScale.Crop,
-                  modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape),
-                )
-              }
-            } else {
-              Box(
-                modifier = Modifier
-                  .size(144.dp)
-                  .clip(CircleShape)
-                  .background(
-                    Brush.radialGradient(
-                      listOf(giftColor.copy(alpha = 0.52f), DeepSpaceSurface.copy(alpha = 0.94f))
-                    )
-                  )
-                  .border(3.dp, borderGradient, CircleShape),
-                contentAlignment = Alignment.Center,
+                  .align(Alignment.BottomCenter)
+                  .clip(RoundedCornerShape(50))
+                  .background(VoidObsidian.copy(alpha = 0.78f))
+                  .border(1.dp, GoldCoin, RoundedCornerShape(50))
+                  .padding(horizontal = 14.dp, vertical = 4.dp),
               ) {
                 Text(
-                  text = gift.emoji,
-                  fontSize = 72.sp,
+                  text = actionCueLabel,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = GoldCoin,
+                  fontWeight = FontWeight.ExtraBold,
+                  letterSpacing = 1.sp,
                 )
               }
             }
@@ -692,7 +712,6 @@ fun GiftCelebrationOverlay(
               )
               .border(1.8.dp, borderGradient, RoundedCornerShape(24.dp)),
           ) {
-            // Subtle animated shimmer highlight across the card
             Canvas(modifier = Modifier.matchParentSize()) {
               val w = size.width
               val h = size.height
@@ -713,9 +732,9 @@ fun GiftCelebrationOverlay(
             Column(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
               Text(
                 text = gift.name.uppercase(),
@@ -790,7 +809,7 @@ fun GiftCelebrationOverlay(
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                   Text(
-                    text = "● LIVE IN ROOM",
+                    text = "🔊 LIVE WITH SOUND",
                     style = MaterialTheme.typography.labelSmall,
                     color = ElectricPink,
                     fontWeight = FontWeight.ExtraBold,
@@ -810,3 +829,4 @@ fun GiftCelebrationOverlay(
     }
   }
 }
+

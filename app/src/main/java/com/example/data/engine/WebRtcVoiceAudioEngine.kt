@@ -7,6 +7,7 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -132,8 +133,11 @@ class WebRtcVoiceAudioEngine(
     }
 
     val adm = JavaAudioDeviceModule.builder(appContext)
+      .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
       .setUseHardwareAcousticEchoCanceler(true)
       .setUseHardwareNoiseSuppressor(true)
+      .setUseStereoInput(false)
+      .setUseStereoOutput(false)
       .createAudioDeviceModule()
     audioDeviceModule = adm
 
@@ -266,11 +270,10 @@ class WebRtcVoiceAudioEngine(
 
     withContext(Dispatchers.Main) {
       if (!effectiveMuted && peerConnectionFactory != null) {
-        val hadTrack = localAudioTrack != null
         val track = ensureLocalAudioTrackIfPermitted()
         track?.setEnabled(true)
-        if (!hadTrack && track != null) {
-          attachLocalTrackToActivePeers(track)
+        if (track != null) {
+          attachOrUpgradeLocalTrackOnActivePeers(track)
         }
       } else {
         localAudioTrack?.setEnabled(false)
@@ -305,10 +308,9 @@ class WebRtcVoiceAudioEngine(
     scope.launch {
       withContext(Dispatchers.Main) {
         if (peerConnectionFactory != null) {
-          val hadTrack = localAudioTrack != null
           val track = ensureLocalAudioTrackIfPermitted()
-          if (!hadTrack && track != null) {
-            attachLocalTrackToActivePeers(track)
+          if (track != null) {
+            attachOrUpgradeLocalTrackOnActivePeers(track)
           }
         }
       }
@@ -341,14 +343,35 @@ class WebRtcVoiceAudioEngine(
     }
   }
 
-  private fun attachLocalTrackToActivePeers(track: AudioTrack) {
+  /**
+   * Ensures every active PeerConnection has the local AudioTrack attached on its primary
+   * AUDIO transceiver with direction SEND_RECV (never trapped in RECV_ONLY), and triggers
+   * clean glare-free renegotiation if any transceiver changed.
+   */
+  private fun attachOrUpgradeLocalTrackOnActivePeers(track: AudioTrack) {
     val roomId = activeRoomId ?: return
     val streamIds = listOf("oyevibe_stream_$currentUserId")
     peerSessions.values.forEach { session ->
       val pc = session.peerConnection
-      val alreadyHasSender = pc.senders.any { it.track()?.kind() == "audio" }
-      if (!alreadyHasSender) {
+      val audioTransceiver = pc.transceivers.firstOrNull {
+        it.mediaType == org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO
+      }
+      var needsRenegotiation = false
+      if (audioTransceiver != null) {
+        if (audioTransceiver.sender.track() == null) {
+          runCatching { audioTransceiver.sender.setTrack(track, false) }
+          needsRenegotiation = true
+        }
+        if (audioTransceiver.direction != RtpTransceiver.RtpTransceiverDirection.SEND_RECV) {
+          runCatching { audioTransceiver.direction = RtpTransceiver.RtpTransceiverDirection.SEND_RECV }
+          needsRenegotiation = true
+        }
+      } else {
         runCatching { pc.addTrack(track, streamIds) }
+        needsRenegotiation = true
+      }
+
+      if (needsRenegotiation) {
         if (currentUserId < session.remoteUid) {
           scope.launch {
             sendOfferToPeer(roomId, session)
@@ -659,6 +682,22 @@ class WebRtcVoiceAudioEngine(
         val remoteOk = setRemoteSdp(pc, remoteOffer)
         if (!remoteOk) return
         drainPendingIce(fromUid, pc)
+
+        // Ensure local track & SEND_RECV are set before answering if mic permission is granted
+        withContext(Dispatchers.Main) {
+          val track = ensureLocalAudioTrackIfPermitted()
+          if (track != null) {
+            val audioTransceiver = pc.transceivers.firstOrNull {
+              it.mediaType == org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO
+            }
+            if (audioTransceiver != null) {
+              if (audioTransceiver.sender.track() == null) {
+                runCatching { audioTransceiver.sender.setTrack(track, false) }
+              }
+              runCatching { audioTransceiver.direction = RtpTransceiver.RtpTransceiverDirection.SEND_RECV }
+            }
+          }
+        }
 
         val constraints = MediaConstraints().apply {
           mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))

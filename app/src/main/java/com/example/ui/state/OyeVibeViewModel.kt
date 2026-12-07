@@ -404,13 +404,13 @@ class OyeVibeViewModel(
   private fun enterRoom(room: VoiceRoom) {
     val me = _uiState.value.currentUser
     val previousRoom = _uiState.value.activeRoom
-    val existingSeat = room.seats.firstOrNull { it.occupant?.id == me.id }?.seatNumber
 
     viewModelScope.launch {
       if (previousRoom != null && previousRoom.id != room.id) {
         repository.leaveRoom(previousRoom, me.id)
       }
-      audioEngine.joinChannel(room.id, seatIndex = existingSeat)
+      // Always join voice channel muted so mic never auto-opens on room entry
+      audioEngine.joinChannel(room.id, seatIndex = null)
       val enterResult = repository.enterRoom(room, me)
       if (enterResult.isFailure) {
         audioEngine.leaveChannel()
@@ -418,13 +418,12 @@ class OyeVibeViewModel(
         return@launch
       }
 
-      val seated = existingSeat != null
       _uiState.update {
         it.copy(
           activeRoomId = room.id,
           activeRoomMessages = emptyList(),
           isRoomMinimized = false,
-          localMicMuted = !seated || !_uiState.value.hasMicPermission,
+          localMicMuted = true,
           floatingReactions = emptyList(),
         )
       }
@@ -544,30 +543,34 @@ class OyeVibeViewModel(
         password = password,
       )
       result.onSuccess { newRoomId ->
-        audioEngine.joinChannel(newRoomId, seatIndex = 0)
+        // Start muted until host taps the Mic button
+        audioEngine.joinChannel(newRoomId, seatIndex = null)
         _uiState.update {
           it.copy(
             showCreateRoomModal = false,
             activeRoomId = newRoomId,
             activeRoomMessages = emptyList(),
             isRoomMinimized = false,
-            localMicMuted = false,
+            localMicMuted = true,
           )
         }
         observeMessagesForRoom(newRoomId)
-        showToast("Your voice room is now LIVE!")
+        showToast("Room LIVE! Tap Mic 🎙️ button to turn on your voice.")
       }.onFailure { err ->
         showToast(err.localizedMessage ?: "Failed to create room")
       }
     }
   }
 
-  fun onMicPermissionResult(granted: Boolean) {
+  fun onMicPermissionResult(granted: Boolean, unmuteIfSeated: Boolean = false) {
     audioEngine.onMicPermissionResult(granted)
     if (!granted) {
-      showToast("Mic permission allow karein taake room mein aap ki awaz jaye")
+      if (unmuteIfSeated) {
+        showToast("Mic permission allow karein taake room mein aap ki awaz jaye")
+      }
       return
     }
+    if (!unmuteIfSeated) return
     val state = _uiState.value
     val room = state.activeRoom ?: return
     val mySeat = state.currentUserSeatNumber ?: return
@@ -655,7 +658,8 @@ class OyeVibeViewModel(
     }
 
     viewModelScope.launch {
-      audioEngine.switchSeat(seatNumber)
+      // Join seat muted by default; user taps Mic button when ready to speak
+      audioEngine.setLocalMicMuted(true)
       val updatedSeats = room.seats.map { seat ->
         when {
           seat.occupant?.id == me.id -> seat.copy(
@@ -666,15 +670,15 @@ class OyeVibeViewModel(
           )
           seat.seatNumber == seatNumber -> seat.copy(
             occupant = me,
-            isMuted = false,
-            isSpeaking = true,
-            audioLevel = 0.7f,
+            isMuted = true,
+            isSpeaking = false,
+            audioLevel = 0f,
           )
           else -> seat
         }
       }
       val updatedAudience = room.audience.filterNot { it.id == me.id }
-      _uiState.update { it.copy(localMicMuted = false) }
+      _uiState.update { it.copy(localMicMuted = true) }
       repository.updateRoomSeatsAndAudience(
         roomId = room.id,
         seats = updatedSeats,
@@ -682,6 +686,7 @@ class OyeVibeViewModel(
         listenerCount = room.listenerCount,
         systemAnnouncement = me to "${me.name} took Seat $seatNumber",
       )
+      showToast("Seated on #$seatNumber — Tap Mic 🎙️ button to speak!")
     }
   }
 
@@ -863,9 +868,9 @@ class OyeVibeViewModel(
     repeat(burstCount) { sendReaction(gift.emoji) }
 
     val durationMs = when {
-      gift.tier == GiftTier.MYTHIC || gift.isLionGift -> 4600L
-      gift.tier == GiftTier.LEGENDARY -> 3800L
-      else -> 3100L
+      gift.tier == GiftTier.MYTHIC || gift.isLionGift -> 5200L
+      gift.tier == GiftTier.LEGENDARY -> 4600L
+      else -> 4200L
     }
     celebrationJob?.cancel()
     celebrationJob = viewModelScope.launch {

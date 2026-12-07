@@ -411,7 +411,9 @@ fun OyeVibeAppContent(
           onStopWatchParty = viewModel::stopWatchParty,
           onOpenGamesHub = { viewModel.openGamesHub() },
           onOpenDirectChat = viewModel::openDirectChat,
-          onMicPermissionResult = viewModel::onMicPermissionResult,
+          onMicPermissionResult = { granted, unmuteIfSeated ->
+            viewModel.onMicPermissionResult(granted, unmuteIfSeated)
+          },
           onToggleSpeakerphone = viewModel::toggleSpeakerphone,
         )
       }

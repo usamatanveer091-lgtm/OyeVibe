@@ -639,10 +639,10 @@ class FirestoreVoiceRoomRepository(
             SpeakerSeat(
               seatNumber = 0,
               occupant = host,
-              isMuted = false,
-              isSpeaking = true,
+              isMuted = true,
+              isSpeaking = false,
               isLocked = false,
-              audioLevel = 0.7f,
+              audioLevel = 0f,
             )
           )
         } else {
