@@ -92,6 +92,7 @@ fun GiftDrawerSheet(
   coinsBalance: Int,
   onSelectTarget: (String) -> Unit,
   onSendGift: (VirtualGift) -> Unit,
+  onOpenBuyCoins: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -128,7 +129,28 @@ fun GiftDrawerSheet(
             color = TextSecondary,
           )
         }
-        CurrencyPill(emoji = "🪙", amount = coinsBalance, accentColor = GoldCoin)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          CurrencyPill(emoji = "🪙", amount = coinsBalance, accentColor = GoldCoin)
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(50))
+              .background(GoldCoin.copy(alpha = 0.2f))
+              .border(1.dp, GoldCoin.copy(alpha = 0.6f), RoundedCornerShape(50))
+              .clickable(onClick = onOpenBuyCoins)
+              .padding(horizontal = 10.dp, vertical = 6.dp)
+              .testTag("gift_drawer_buy_coins"),
+          ) {
+            Text(
+              text = "+ Buy",
+              style = MaterialTheme.typography.labelMedium,
+              color = GoldCoin,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
       }
 
       if (speakers.isNotEmpty()) {

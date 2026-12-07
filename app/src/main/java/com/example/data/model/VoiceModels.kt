@@ -140,3 +140,44 @@ data class LeaderboardEntry(
   val score: Int,
   val metricLabel: String,
 )
+
+enum class PaymentMethod(val displayName: String, val badgeEmoji: String) {
+  JAZZCASH("JazzCash", "📱"),
+  EASYPAISA("EasyPaisa", "💚"),
+}
+
+enum class DepositStatus(val label: String) {
+  PENDING("Pending Approval"),
+  APPROVED("Approved"),
+  REJECTED("Rejected"),
+}
+
+data class CoinPackage(
+  val id: String,
+  val coins: Int,
+  val pricePkr: Int,
+  val bonusLabel: String? = null,
+)
+
+data class DepositPaymentConfig(
+  val jazzcashTitle: String = "",
+  val jazzcashNumber: String = "",
+  val easypaisaTitle: String = "",
+  val easypaisaNumber: String = "",
+  val instructions: String = "Send exact PKR amount to JazzCash or EasyPaisa above, then enter your sender number & Transaction ID (TID).",
+)
+
+data class DepositRequest(
+  val id: String,
+  val userId: String,
+  val userName: String,
+  val userHandle: String,
+  val method: PaymentMethod,
+  val coinsAmount: Int,
+  val pkrAmount: Int,
+  val senderPhone: String,
+  val transactionId: String,
+  val status: DepositStatus,
+  val adminNote: String? = null,
+  val createdAtMs: Long = System.currentTimeMillis(),
+)

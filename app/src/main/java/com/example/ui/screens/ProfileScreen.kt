@@ -22,7 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,19 +49,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.DepositStatus
 import com.example.data.model.UserProfile
 import com.example.ui.components.GlassSurfaceBox
 import com.example.ui.components.LevelBadge
 import com.example.ui.components.UserAvatarCircle
 import com.example.ui.components.formatCompactCount
 import com.example.ui.state.OyeVibeUiState
+import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.DeepSpaceSurface
 import com.example.ui.theme.DiamondBlue
 import com.example.ui.theme.ElectricPink
 import com.example.ui.theme.ElevatedCardSurface
+import com.example.ui.theme.EmeraldLive
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.GoldCoin
+import com.example.ui.theme.GoldGradient
 import com.example.ui.theme.NeonPrimaryGradient
 import com.example.ui.theme.NeonPurple
 import com.example.ui.theme.TextPrimary
@@ -70,7 +75,8 @@ import com.example.ui.theme.TextSecondary
 fun ProfileScreen(
   state: OyeVibeUiState,
   onUpdateProfile: (name: String, bio: String, avatarEmoji: String) -> Unit,
-  onClaimBonus: () -> Unit,
+  onOpenBuyCoins: () -> Unit,
+  onOpenAdminDesk: () -> Unit,
   onOpenCreateRoom: () -> Unit,
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
@@ -258,14 +264,15 @@ fun ProfileScreen(
             )
           }
 
+          val myPendingDeposits = state.myDepositRequests.count { it.status == DepositStatus.PENDING }
           Box(
             modifier = Modifier
               .fillMaxWidth()
-              .height(46.dp)
+              .height(48.dp)
               .clip(RoundedCornerShape(14.dp))
-              .background(NeonPrimaryGradient)
-              .clickable(onClick = onClaimBonus)
-              .testTag("claim_coins_button"),
+              .background(GoldGradient)
+              .clickable(onClick = onOpenBuyCoins)
+              .testTag("buy_coins_button"),
             contentAlignment = Alignment.Center,
           ) {
             Row(
@@ -273,13 +280,98 @@ fun ProfileScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Icon(
-                imageVector = Icons.Filled.AutoAwesome,
+                imageVector = Icons.Filled.AccountBalanceWallet,
                 contentDescription = null,
-                tint = GoldCoin,
+                tint = Color.Black,
                 modifier = Modifier.size(18.dp),
               )
               Text(
-                text = if (state.dailyBonusClaimed) "Quick Top-Up +500 Coins" else "Claim Daily +1,500 Coins",
+                text = if (myPendingDeposits > 0) {
+                  "Buy Coins • $myPendingDeposits Pending"
+                } else {
+                  "Buy Coins (JazzCash / EasyPaisa)"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.Black,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    if (state.isAdmin) {
+      val adminPending = state.adminDepositRequests.count { it.status == DepositStatus.PENDING }
+      item {
+        GlassSurfaceBox(
+          modifier = Modifier.fillMaxWidth(),
+          borderBrush = Brush.horizontalGradient(listOf(GoldCoin, EmeraldLive)),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.AdminPanelSettings,
+                  contentDescription = null,
+                  tint = GoldCoin,
+                  modifier = Modifier.size(22.dp),
+                )
+                Column {
+                  Text(
+                    text = "Owner Coin Desk",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = "Manage JazzCash/EasyPaisa & approve coins",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                  )
+                }
+              }
+              if (adminPending > 0) {
+                Box(
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(AmberWarm.copy(alpha = 0.2f))
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                  Text(
+                    text = "$adminPending New",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberWarm,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
+            }
+
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(NeonPrimaryGradient)
+                .clickable(onClick = onOpenAdminDesk)
+                .testTag("open_admin_desk_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = "Open Admin Coin Desk",
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,

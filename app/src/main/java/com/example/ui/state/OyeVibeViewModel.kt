@@ -9,10 +9,14 @@ import com.example.data.engine.UserAccountLoadState
 import com.example.data.engine.VoiceAudioEngine
 import com.example.data.firebase.unwrapFirestoreMessage
 import com.example.data.model.ActiveGiftCelebration
+import com.example.data.model.CoinPackage
+import com.example.data.model.DepositPaymentConfig
+import com.example.data.model.DepositRequest
 import com.example.data.model.FloatingReaction
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.LeaderboardPeriod
 import com.example.data.model.LeaderboardTab
+import com.example.data.model.PaymentMethod
 import com.example.data.model.RoomCategory
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomWallpaper
@@ -28,9 +32,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.UUID
 import kotlin.random.Random
 
@@ -81,13 +82,17 @@ data class OyeVibeUiState(
   val passwordError: String? = null,
   val toastMessage: String? = null,
   val followedUserIds: Set<String> = emptySet(),
-  val dailyBonusDay: String? = null,
+  val isAdmin: Boolean = false,
+  val coinPackages: List<CoinPackage> = emptyList(),
+  val depositConfig: DepositPaymentConfig = DepositPaymentConfig(),
+  val myDepositRequests: List<DepositRequest> = emptyList(),
+  val adminDepositRequests: List<DepositRequest> = emptyList(),
+  val showBuyCoinsSheet: Boolean = false,
+  val showAdminDeskSheet: Boolean = false,
+  val isSubmittingDeposit: Boolean = false,
+  val isSavingDepositConfig: Boolean = false,
+  val reviewingDepositId: String? = null,
 ) {
-  val todayIso: String
-    get() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-
-  val dailyBonusClaimed: Boolean
-    get() = dailyBonusDay == todayIso
 
   val activeRoom: VoiceRoom?
     get() = rooms.firstOrNull { it.id == activeRoomId }?.copy(messages = activeRoomMessages)
@@ -125,7 +130,11 @@ class OyeVibeViewModel(
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(
-    OyeVibeUiState(giftCatalog = repository.getGiftCatalog())
+    OyeVibeUiState(
+      giftCatalog = repository.getGiftCatalog(),
+      coinPackages = repository.getCoinPackages(),
+      isAdmin = repository.isCurrentUserAdmin(),
+    )
   )
   val uiState: StateFlow<OyeVibeUiState> = _uiState.asStateFlow()
 
@@ -145,7 +154,7 @@ class OyeVibeViewModel(
             is UserAccountLoadState.Ready -> s.copy(
               accountState = accState,
               currentUser = accState.profile,
-              dailyBonusDay = accState.dailyBonusDay,
+              isAdmin = repository.isCurrentUserAdmin(),
             )
             else -> s.copy(accountState = accState)
           }
@@ -205,6 +214,39 @@ class OyeVibeViewModel(
         .collect { followingSet ->
           _uiState.update { it.copy(followedUserIds = followingSet) }
         }
+    }
+
+    viewModelScope.launch {
+      repository.observeDepositConfig(currentUserId)
+        .catch { error ->
+          if (error is CancellationException) throw error
+        }
+        .collect { config ->
+          _uiState.update { it.copy(depositConfig = config) }
+        }
+    }
+
+    viewModelScope.launch {
+      repository.observeMyDepositRequests(currentUserId)
+        .catch { error ->
+          if (error is CancellationException) throw error
+        }
+        .collect { requests ->
+          _uiState.update { it.copy(myDepositRequests = requests) }
+        }
+    }
+
+    if (repository.isCurrentUserAdmin()) {
+      viewModelScope.launch {
+        repository.observeAllDepositRequestsForAdmin(currentUserId)
+          .catch { error ->
+            if (error is CancellationException) throw error
+            showToast(unwrapFirestoreMessage(error, "Unable to load deposit queue"))
+          }
+          .collect { allRequests ->
+            _uiState.update { it.copy(adminDepositRequests = allRequests) }
+          }
+      }
     }
   }
 
@@ -620,7 +662,7 @@ class OyeVibeViewModel(
     val me = state.currentUser
 
     if (me.coinsBalance < gift.costCoins) {
-      showToast("Not enough coins! Claim bonus coins in Profile wallet.")
+      showToast("Not enough coins! Tap Buy Coins (JazzCash / EasyPaisa) in your Wallet.")
       return
     }
 
@@ -703,15 +745,97 @@ class OyeVibeViewModel(
     }
   }
 
-  fun claimDailyCoinsBonus() {
-    val state = _uiState.value
-    val bonus = if (state.dailyBonusClaimed) 500 else 1500
+  fun openBuyCoinsSheet() {
+    _uiState.update { it.copy(showBuyCoinsSheet = true) }
+  }
+
+  fun closeBuyCoinsSheet() {
+    _uiState.update { it.copy(showBuyCoinsSheet = false) }
+  }
+
+  fun openAdminDeskSheet() {
+    if (!repository.isCurrentUserAdmin()) {
+      showToast("Admin access only")
+      return
+    }
+    _uiState.update { it.copy(showAdminDeskSheet = true) }
+  }
+
+  fun closeAdminDeskSheet() {
+    _uiState.update { it.copy(showAdminDeskSheet = false) }
+  }
+
+  fun submitDepositRequest(
+    coinPackage: CoinPackage,
+    method: PaymentMethod,
+    senderPhone: String,
+    transactionId: String,
+  ) {
+    val me = _uiState.value.currentUser
     viewModelScope.launch {
-      val result = repository.claimDailyCoinsBonus(state.todayIso, bonus)
+      _uiState.update { it.copy(isSubmittingDeposit = true) }
+      val result = repository.submitDepositRequest(
+        user = me,
+        coinPackage = coinPackage,
+        method = method,
+        senderPhone = senderPhone,
+        transactionId = transactionId,
+      )
+      _uiState.update { it.copy(isSubmittingDeposit = false) }
       if (result.isSuccess) {
-        showToast("+$bonus Coins added to your wallet!")
+        showToast("Deposit request submitted! Coins will be added once verified by admin.")
       } else {
-        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to claim coins")
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to submit deposit request")
+      }
+    }
+  }
+
+  fun saveDepositConfig(
+    jazzcashTitle: String,
+    jazzcashNumber: String,
+    easypaisaTitle: String,
+    easypaisaNumber: String,
+    instructions: String,
+  ) {
+    if (!repository.isCurrentUserAdmin()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSavingDepositConfig = true) }
+      val result = repository.saveDepositConfig(
+        DepositPaymentConfig(
+          jazzcashTitle = jazzcashTitle,
+          jazzcashNumber = jazzcashNumber,
+          easypaisaTitle = easypaisaTitle,
+          easypaisaNumber = easypaisaNumber,
+          instructions = instructions,
+        )
+      )
+      _uiState.update { it.copy(isSavingDepositConfig = false) }
+      if (result.isSuccess) {
+        showToast("JazzCash & EasyPaisa numbers saved!")
+      } else {
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to save payment settings")
+      }
+    }
+  }
+
+  fun reviewDepositRequest(
+    request: DepositRequest,
+    approve: Boolean,
+    adminNote: String = "",
+  ) {
+    if (!repository.isCurrentUserAdmin()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(reviewingDepositId = request.id) }
+      val result = repository.reviewDepositRequest(request, approve, adminNote)
+      _uiState.update { it.copy(reviewingDepositId = null) }
+      if (result.isSuccess) {
+        if (approve) {
+          showToast("+${request.coinsAmount} Coins sent to ${request.userName}!")
+        } else {
+          showToast("Deposit request rejected.")
+        }
+      } else {
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to review deposit request")
       }
     }
   }

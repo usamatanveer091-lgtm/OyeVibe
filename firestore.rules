@@ -11,6 +11,14 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAdmin() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'tigergrajpoot7866@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -102,15 +110,41 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // 1. User Account & Wallet (Owner-Isolated)
+    function isValidDepositConfig(data) {
+      return data.jazzcashTitle is string && data.jazzcashTitle.size() <= 60 &&
+             data.jazzcashNumber is string && data.jazzcashNumber.size() <= 24 &&
+             data.easypaisaTitle is string && data.easypaisaTitle.size() <= 60 &&
+             data.easypaisaNumber is string && data.easypaisaNumber.size() <= 24 &&
+             data.instructions is string && data.instructions.size() <= 300 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDepositRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 30 &&
+             data.userHandle is string && data.userHandle.size() >= 2 && data.userHandle.size() <= 24 &&
+             data.method is string && data.method in ['JAZZCASH', 'EASYPAISA'] &&
+             data.coinsAmount is int && data.coinsAmount >= 100 && data.coinsAmount <= 1000000 &&
+             data.pkrAmount is int && data.pkrAmount >= 10 && data.pkrAmount <= 1000000 &&
+             data.senderPhone is string && data.senderPhone.size() >= 7 && data.senderPhone.size() <= 20 &&
+             data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 40 &&
+             data.status is string && data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 120)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. User Account & Wallet (Owner-Isolated; coinsBalance can only be credited by Admin)
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
+                       incoming().coinsBalance == 0 &&
+                       incoming().diamondsBalance == 0 &&
                        incoming().hostVerified == false &&
                        incoming().keys().hasAll([
                          'userId', 'name', 'handle', 'bio', 'avatarEmoji',
@@ -129,17 +163,26 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
-                       request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
                        incoming().hostVerified == existing().hostVerified &&
                        incoming().createdAt == existing().createdAt &&
-                       isValidUserAccount(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'name', 'handle', 'bio', 'avatarEmoji',
-                         'gradientStartHex', 'gradientEndHex', 'level',
-                         'followersCount', 'followingCount', 'coinsBalance',
-                         'diamondsBalance', 'dailyBonusDay', 'updatedAt'
-                       ]);
+                       isValidUserAccount(incoming()) && (
+                         (request.auth.uid == userId &&
+                           incoming().coinsBalance <= existing().coinsBalance &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'handle', 'bio', 'avatarEmoji',
+                             'gradientStartHex', 'gradientEndHex', 'level',
+                             'followersCount', 'followingCount', 'coinsBalance',
+                             'diamondsBalance', 'dailyBonusDay', 'updatedAt'
+                           ])
+                         ) ||
+                         (isAdmin() &&
+                           incoming().coinsBalance >= existing().coinsBalance &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'coinsBalance', 'updatedAt'
+                           ])
+                         )
+                       );
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
@@ -274,6 +317,66 @@ service cloud.firestore {
                          isValidRoomMessage(incoming()) &&
                          exists(/databases/$(database)/documents/rooms/$(roomId));
       }
+    }
+
+    // 4. Deposit Methods Config (Admin-only write, signed-in read)
+    match /app_config/{docId} {
+      allow get: if isSignedIn() && docId == 'deposit_methods';
+
+      allow create, update: if isAdmin() &&
+                               docId == 'deposit_methods' &&
+                               incoming().keys().hasAll([
+                                 'jazzcashTitle', 'jazzcashNumber',
+                                 'easypaisaTitle', 'easypaisaNumber',
+                                 'instructions', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'jazzcashTitle', 'jazzcashNumber',
+                                 'easypaisaTitle', 'easypaisaNumber',
+                                 'instructions', 'updatedAt'
+                               ]) &&
+                               isValidDepositConfig(incoming());
+    }
+
+    // 5. Coin Purchase / Deposit Requests (JazzCash & EasyPaisa)
+    match /deposit_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       !('adminNote' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'userId', 'userName', 'userHandle', 'method',
+                         'coinsAmount', 'pkrAmount', 'senderPhone',
+                         'transactionId', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userName', 'userHandle', 'method',
+                         'coinsAmount', 'pkrAmount', 'senderPhone',
+                         'transactionId', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDepositRequest(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       existing().status == 'PENDING' &&
+                       (incoming().status == 'APPROVED' || incoming().status == 'REJECTED') &&
+                       incoming().userId == existing().userId &&
+                       incoming().userName == existing().userName &&
+                       incoming().userHandle == existing().userHandle &&
+                       incoming().method == existing().method &&
+                       incoming().coinsAmount == existing().coinsAmount &&
+                       incoming().pkrAmount == existing().pkrAmount &&
+                       incoming().senderPhone == existing().senderPhone &&
+                       incoming().transactionId == existing().transactionId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidDepositRequest(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'adminNote', 'updatedAt'
+                       ]);
     }
   }
 }

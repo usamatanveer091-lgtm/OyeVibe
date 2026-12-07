@@ -318,9 +318,9 @@ fun OnboardingProfileScreen(
             color = TextPrimary,
           )
           Text(
-            text = "Set up your OyeVibe stage identity • +1,000 Welcome Coins",
+            text = "Set up your OyeVibe stage identity",
             style = MaterialTheme.typography.bodySmall,
-            color = GoldCoin,
+            color = CyberCyan,
           )
         }
         IconButton(

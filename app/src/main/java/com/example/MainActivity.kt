@@ -82,7 +82,9 @@ import com.example.data.firebase.signOut
 import com.example.data.model.VoiceRoom
 import com.example.ui.components.FloatingMiniPlayer
 import com.example.ui.components.GlassSurfaceBox
+import com.example.ui.screens.AdminCoinDeskSheet
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BuyCoinsSheet
 import com.example.ui.screens.CreateRoomSheet
 import com.example.ui.screens.ExploreLeaderboardScreen
 import com.example.ui.screens.HomeScreen
@@ -304,7 +306,7 @@ fun OyeVibeAppContent(
               onSelectCategory = viewModel::selectCategory,
               onSearchQueryChange = viewModel::updateSearchQuery,
               onJoinRoom = viewModel::requestJoinRoom,
-              onOpenWallet = { viewModel.selectTab(MainNavTab.PROFILE) },
+              onOpenWallet = viewModel::openBuyCoinsSheet,
               onOpenCreateRoom = viewModel::openCreateRoomModal,
             )
             MainNavTab.EXPLORE -> ExploreLeaderboardScreen(
@@ -317,7 +319,8 @@ fun OyeVibeAppContent(
             MainNavTab.PROFILE -> ProfileScreen(
               state = state,
               onUpdateProfile = viewModel::updateProfile,
-              onClaimBonus = viewModel::claimDailyCoinsBonus,
+              onOpenBuyCoins = viewModel::openBuyCoinsSheet,
+              onOpenAdminDesk = viewModel::openAdminDeskSheet,
               onOpenCreateRoom = viewModel::openCreateRoomModal,
               onSignOut = onSignOut,
             )
@@ -380,6 +383,7 @@ fun OyeVibeAppContent(
           onCloseGiftDrawer = viewModel::closeGiftDrawer,
           onSelectGiftTarget = viewModel::selectGiftTarget,
           onSendGift = viewModel::sendGift,
+          onOpenBuyCoins = viewModel::openBuyCoinsSheet,
           onDismissCelebration = viewModel::dismissCelebration,
         )
       }
@@ -401,6 +405,25 @@ fun OyeVibeAppContent(
         error = state.passwordError,
         onSubmit = viewModel::submitRoomPassword,
         onDismiss = viewModel::dismissPasswordPrompt,
+      )
+    }
+
+    // Buy Coins via JazzCash / EasyPaisa
+    if (state.showBuyCoinsSheet) {
+      BuyCoinsSheet(
+        state = state,
+        onSubmitDeposit = viewModel::submitDepositRequest,
+        onDismiss = viewModel::closeBuyCoinsSheet,
+      )
+    }
+
+    // Owner Admin Coin Desk
+    if (state.isAdmin && state.showAdminDeskSheet) {
+      AdminCoinDeskSheet(
+        state = state,
+        onSaveDepositConfig = viewModel::saveDepositConfig,
+        onReviewDeposit = viewModel::reviewDepositRequest,
+        onDismiss = viewModel::closeAdminDeskSheet,
       )
     }
   }

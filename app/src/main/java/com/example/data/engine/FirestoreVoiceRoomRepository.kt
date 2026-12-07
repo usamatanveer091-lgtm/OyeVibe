@@ -4,11 +4,16 @@ import android.content.Context
 import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.model.CoinPackage
+import com.example.data.model.DepositPaymentConfig
+import com.example.data.model.DepositRequest
+import com.example.data.model.DepositStatus
 import com.example.data.model.GiftTier
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.LeaderboardPeriod
 import com.example.data.model.LeaderboardTab
 import com.example.data.model.MessageType
+import com.example.data.model.PaymentMethod
 import com.example.data.model.RoomCategory
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomTag
@@ -57,6 +62,15 @@ class FirestoreVoiceRoomRepository(
       context.applicationContext.getString(R.string.firestore_database_id)
     )
   )
+
+  companion object {
+    const val ADMIN_EMAIL = "tigergrajpoot7866@gmail.com"
+  }
+
+  fun isCurrentUserAdmin(): Boolean {
+    val user = auth.currentUser ?: return false
+    return user.isEmailVerified && user.email.equals(ADMIN_EMAIL, ignoreCase = true)
+  }
 
   private fun requireUserId(): String {
     return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -270,7 +284,7 @@ class FirestoreVoiceRoomRepository(
         "level" to 1L,
         "followersCount" to 0L,
         "followingCount" to 0L,
-        "coinsBalance" to 1000L,
+        "coinsBalance" to 0L,
         "diamondsBalance" to 0L,
         "hostVerified" to false,
         "createdAt" to FieldValue.serverTimestamp(),
@@ -348,15 +362,62 @@ class FirestoreVoiceRoomRepository(
     }
   }
 
-  suspend fun claimDailyCoinsBonus(todayIso: String, bonusAmount: Int): Result<Unit> {
-    var docPath = "users/unauthenticated"
+  fun getCoinPackages(): List<CoinPackage> = listOf(
+    CoinPackage("pkg_1k", coins = 1000, pricePkr = 200),
+    CoinPackage("pkg_3k", coins = 3000, pricePkr = 500, bonusLabel = "Popular"),
+    CoinPackage("pkg_7k", coins = 7000, pricePkr = 1000, bonusLabel = "+1,000 Bonus"),
+    CoinPackage("pkg_15k", coins = 15000, pricePkr = 2000, bonusLabel = "Best Value"),
+  )
+
+  fun observeDepositConfig(currentUserId: String): Flow<DepositPaymentConfig> = flow {
+    if (currentUserId.isBlank()) {
+      emit(DepositPaymentConfig())
+      return@flow
+    }
+    val path = "app_config/deposit_methods"
+    emitAll(
+      db.collection("app_config").document("deposit_methods")
+        .snapshots()
+        .map { snapshot ->
+          if (!snapshot.exists()) {
+            DepositPaymentConfig()
+          } else {
+            DepositPaymentConfig(
+              jazzcashTitle = snapshot.getString("jazzcashTitle") ?: "",
+              jazzcashNumber = snapshot.getString("jazzcashNumber") ?: "",
+              easypaisaTitle = snapshot.getString("easypaisaTitle") ?: "",
+              easypaisaNumber = snapshot.getString("easypaisaNumber") ?: "",
+              instructions = snapshot.getString("instructions")
+                ?: DepositPaymentConfig().instructions,
+            )
+          }
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+            handleFirestoreError(exceptionToLog, OperationType.GET, path)
+          }
+          emit(DepositPaymentConfig())
+        }
+    )
+  }
+
+  suspend fun saveDepositConfig(config: DepositPaymentConfig): Result<Unit> {
+    val path = "app_config/deposit_methods"
     return try {
-      val uid = requireUserId()
-      docPath = "users/$uid"
-      db.collection("users").document(uid).update(
+      requireUserId()
+      db.collection("app_config").document("deposit_methods").set(
         mapOf(
-          "coinsBalance" to FieldValue.increment(bonusAmount.toLong()),
-          "dailyBonusDay" to todayIso,
+          "jazzcashTitle" to config.jazzcashTitle.trim().take(60),
+          "jazzcashNumber" to config.jazzcashNumber.trim().take(24),
+          "easypaisaTitle" to config.easypaisaTitle.trim().take(60),
+          "easypaisaNumber" to config.easypaisaNumber.trim().take(24),
+          "instructions" to config.instructions.trim().take(300)
+            .ifEmpty { DepositPaymentConfig().instructions },
           "updatedAt" to FieldValue.serverTimestamp(),
         )
       ).await()
@@ -364,9 +425,174 @@ class FirestoreVoiceRoomRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, path)
+      Result.failure(e)
+    }
+  }
+
+  fun observeMyDepositRequests(userId: String): Flow<List<DepositRequest>> = flow {
+    if (userId.isBlank()) {
+      emit(emptyList())
+      return@flow
+    }
+    val path = "deposit_requests"
+    emitAll(
+      db.collection(path)
+        .whereEqualTo("userId", userId)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull(::mapToDepositRequest)
+            .sortedByDescending { it.createdAtMs }
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        }
+    )
+  }
+
+  fun observeAllDepositRequestsForAdmin(currentUserId: String): Flow<List<DepositRequest>> = flow {
+    if (currentUserId.isBlank() || !isCurrentUserAdmin()) {
+      emit(emptyList())
+      return@flow
+    }
+    val path = "deposit_requests"
+    emitAll(
+      db.collection(path)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull(::mapToDepositRequest)
+            .sortedWith(
+              compareBy<DepositRequest> { it.status != DepositStatus.PENDING }
+                .thenByDescending { it.createdAtMs }
+            )
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        }
+    )
+  }
+
+  suspend fun submitDepositRequest(
+    user: UserProfile,
+    coinPackage: CoinPackage,
+    method: PaymentMethod,
+    senderPhone: String,
+    transactionId: String,
+  ): Result<Unit> {
+    val cleanPhone = senderPhone.trim().take(20)
+    val cleanTid = transactionId.trim().take(40)
+    if (cleanPhone.length < 7) {
+      return Result.failure(IllegalArgumentException("Enter a valid sender phone number (at least 7 digits)."))
+    }
+    if (cleanTid.length < 4) {
+      return Result.failure(IllegalArgumentException("Enter a valid Transaction ID / TID (at least 4 characters)."))
+    }
+    val reqId = "dep_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    val docPath = "deposit_requests/$reqId"
+    return try {
+      val uid = requireUserId()
+      check(uid == user.id) { "Signed-in user mismatch" }
+      val payload = mapOf(
+        "userId" to uid,
+        "userName" to user.name.take(30).ifEmpty { "OyeVibe User" },
+        "userHandle" to user.handle.take(24).ifEmpty { "@oyevibe" },
+        "method" to method.name,
+        "coinsAmount" to coinPackage.coins.toLong(),
+        "pkrAmount" to coinPackage.pricePkr.toLong(),
+        "senderPhone" to cleanPhone,
+        "transactionId" to cleanTid,
+        "status" to DepositStatus.PENDING.name,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      db.collection("deposit_requests").document(reqId).set(payload).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun reviewDepositRequest(
+    request: DepositRequest,
+    approve: Boolean,
+    adminNote: String = "",
+  ): Result<Unit> {
+    val docPath = "deposit_requests/${request.id}"
+    return try {
+      requireUserId()
+      val batch = db.batch()
+      val status = if (approve) DepositStatus.APPROVED.name else DepositStatus.REJECTED.name
+      val cleanNote = adminNote.trim().take(120)
+        .ifEmpty { if (approve) "Verified & Coins Added" else "Payment not verified" }
+      batch.update(
+        db.collection("deposit_requests").document(request.id),
+        mapOf(
+          "status" to status,
+          "adminNote" to cleanNote,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      if (approve) {
+        batch.update(
+          db.collection("users").document(request.userId),
+          mapOf(
+            "coinsBalance" to FieldValue.increment(request.coinsAmount.toLong()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }
+      batch.commit().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, docPath)
       Result.failure(e)
     }
+  }
+
+  private fun mapToDepositRequest(doc: DocumentSnapshot): DepositRequest? {
+    val data = doc.data ?: return null
+    val userId = data["userId"] as? String ?: return null
+    val rawMethod = data["method"] as? String ?: "JAZZCASH"
+    val method = enumValues<PaymentMethod>().firstOrNull { it.name == rawMethod } ?: PaymentMethod.JAZZCASH
+    val rawStatus = data["status"] as? String ?: "PENDING"
+    val status = enumValues<DepositStatus>().firstOrNull { it.name == rawStatus } ?: DepositStatus.PENDING
+    val ts = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+      ?: Timestamp.now()
+    return DepositRequest(
+      id = doc.id,
+      userId = userId,
+      userName = data["userName"] as? String ?: "User",
+      userHandle = data["userHandle"] as? String ?: "@user",
+      method = method,
+      coinsAmount = (data["coinsAmount"] as? Number)?.toInt() ?: 0,
+      pkrAmount = (data["pkrAmount"] as? Number)?.toInt() ?: 0,
+      senderPhone = data["senderPhone"] as? String ?: "",
+      transactionId = data["transactionId"] as? String ?: "",
+      status = status,
+      adminNote = data["adminNote"] as? String,
+      createdAtMs = ts.toDate().time,
+    )
   }
 
   suspend fun createRoom(

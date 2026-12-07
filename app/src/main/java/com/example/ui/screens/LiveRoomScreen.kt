@@ -128,6 +128,7 @@ fun LiveRoomScreen(
   onCloseGiftDrawer: () -> Unit,
   onSelectGiftTarget: (String) -> Unit,
   onSendGift: (com.example.data.model.VirtualGift) -> Unit,
+  onOpenBuyCoins: () -> Unit,
   onDismissCelebration: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -329,6 +330,10 @@ fun LiveRoomScreen(
         coinsBalance = state.currentUser.coinsBalance,
         onSelectTarget = onSelectGiftTarget,
         onSendGift = onSendGift,
+        onOpenBuyCoins = {
+          onCloseGiftDrawer()
+          onOpenBuyCoins()
+        },
         onDismiss = onCloseGiftDrawer,
       )
     }

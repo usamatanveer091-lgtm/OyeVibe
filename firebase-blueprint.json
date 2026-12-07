@@ -118,6 +118,43 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "roomActive", "senderId", "senderName", "senderLevel", "text", "type", "createdAt"]
+    },
+    "DepositPaymentConfig": {
+      "title": "DepositPaymentConfig",
+      "description": "Seller's JazzCash and EasyPaisa account details configured by the admin.",
+      "type": "object",
+      "properties": {
+        "jazzcashTitle": { "type": "string" },
+        "jazzcashNumber": { "type": "string" },
+        "easypaisaTitle": { "type": "string" },
+        "easypaisaNumber": { "type": "string" },
+        "instructions": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jazzcashTitle", "jazzcashNumber", "easypaisaTitle", "easypaisaNumber", "instructions", "updatedAt"]
+    },
+    "DepositRequestDoc": {
+      "title": "DepositRequestDoc",
+      "description": "User coin purchase / deposit request via JazzCash or EasyPaisa pending admin verification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userHandle": { "type": "string" },
+        "method": { "type": "string", "enum": ["JAZZCASH", "EASYPAISA"] },
+        "coinsAmount": { "type": "integer" },
+        "pkrAmount": { "type": "integer" },
+        "senderPhone": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "userName", "userHandle", "method", "coinsAmount", "pkrAmount",
+        "senderPhone", "transactionId", "status", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -140,6 +177,14 @@
     "/rooms/{roomId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/RoomMessageDoc" },
       "description": "Live chat and gift messages inside a voice room."
+    },
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/DepositPaymentConfig" },
+      "description": "Admin-configured JazzCash and EasyPaisa deposit instructions."
+    },
+    "/deposit_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/DepositRequestDoc" },
+      "description": "User coin purchase requests awaiting admin approval."
     }
   }
 }
