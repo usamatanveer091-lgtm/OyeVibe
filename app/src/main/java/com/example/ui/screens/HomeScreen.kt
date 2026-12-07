@@ -75,6 +75,7 @@ fun HomeScreen(
   onSearchQueryChange: (String) -> Unit,
   onJoinRoom: (VoiceRoom) -> Unit,
   onOpenWallet: () -> Unit,
+  onOpenCreateRoom: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val rooms = state.filteredRooms
@@ -148,19 +149,40 @@ fun HomeScreen(
               .fillMaxWidth()
               .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Text(text = "🎙️", fontSize = 36.sp)
             Text(
-              text = "No matching rooms right now",
+              text = if (state.rooms.isEmpty()) "No live voice rooms yet" else "No matching rooms right now",
               style = MaterialTheme.typography.titleMedium,
               color = TextPrimary,
             )
             Text(
-              text = "Try another category or tap + below to launch your own live room!",
+              text = if (state.rooms.isEmpty()) {
+                "Be the first host on OyeVibe! Start a live voice stage and invite friends."
+              } else {
+                "Try another category or launch your own live room!"
+              },
               style = MaterialTheme.typography.bodyMedium,
               color = TextSecondary,
             )
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(
+              modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(NeonPrimaryGradient)
+                .clickable(onClick = onOpenCreateRoom)
+                .padding(horizontal = 22.dp, vertical = 12.dp)
+                .testTag("empty_state_go_live_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = "🎙️ Go Live Now",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+              )
+            }
           }
         }
       }

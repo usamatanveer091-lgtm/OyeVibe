@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -71,6 +72,7 @@ fun ProfileScreen(
   onUpdateProfile: (name: String, bio: String, avatarEmoji: String) -> Unit,
   onClaimBonus: () -> Unit,
   onOpenCreateRoom: () -> Unit,
+  onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val user = state.currentUser
@@ -93,27 +95,55 @@ fun ProfileScreen(
           color = TextPrimary,
         )
         Row(
-          modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(ElevatedCardSurface)
-            .border(1.dp, GlassBorder.copy(alpha = 0.4f), RoundedCornerShape(50))
-            .clickable { showEditDialog = true }
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .testTag("edit_profile_button"),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          Icon(
-            imageVector = Icons.Filled.Edit,
-            contentDescription = "Edit Profile",
-            tint = CyberCyan,
-            modifier = Modifier.size(16.dp),
-          )
-          Text(
-            text = "Edit Profile",
-            style = MaterialTheme.typography.labelLarge,
-            color = TextPrimary,
-          )
+          Row(
+            modifier = Modifier
+              .clip(RoundedCornerShape(50))
+              .background(ElevatedCardSurface)
+              .border(1.dp, GlassBorder.copy(alpha = 0.4f), RoundedCornerShape(50))
+              .clickable { showEditDialog = true }
+              .padding(horizontal = 12.dp, vertical = 8.dp)
+              .testTag("edit_profile_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Edit,
+              contentDescription = "Edit Profile",
+              tint = CyberCyan,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = "Edit",
+              style = MaterialTheme.typography.labelLarge,
+              color = TextPrimary,
+            )
+          }
+          Row(
+            modifier = Modifier
+              .clip(RoundedCornerShape(50))
+              .background(ElevatedCardSurface)
+              .border(1.dp, GlassBorder.copy(alpha = 0.4f), RoundedCornerShape(50))
+              .clickable(onClick = onSignOut)
+              .padding(horizontal = 12.dp, vertical = 8.dp)
+              .testTag("sign_out_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.Logout,
+              contentDescription = "Sign Out",
+              tint = ElectricPink,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = "Sign Out",
+              style = MaterialTheme.typography.labelLarge,
+              color = TextPrimary,
+            )
+          }
         }
       }
     }
@@ -202,7 +232,7 @@ fun ProfileScreen(
               color = TextPrimary,
             )
             Text(
-              text = "Simulated Currency",
+              text = "Cloud Wallet • Firebase",
               style = MaterialTheme.typography.labelSmall,
               color = CyberCyan,
             )

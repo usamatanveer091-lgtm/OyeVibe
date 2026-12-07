@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -42,6 +40,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,26 +53,41 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.engine.FirestoreVoiceRoomRepository
+import com.example.data.engine.UserAccountLoadState
+import com.example.data.firebase.authStateFlow
+import com.example.data.firebase.signOut
 import com.example.data.model.VoiceRoom
 import com.example.ui.components.FloatingMiniPlayer
+import com.example.ui.components.GlassSurfaceBox
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CreateRoomSheet
 import com.example.ui.screens.ExploreLeaderboardScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveRoomScreen
+import com.example.ui.screens.OnboardingProfileScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.state.MainNavTab
 import com.example.ui.state.OyeVibeViewModel
@@ -89,6 +103,9 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidObsidian
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,15 +116,137 @@ class MainActivity : ComponentActivity() {
     )
     setContent {
       OyeVibeTheme {
-        OyeVibeApp()
+        OyeVibeRoot()
       }
     }
   }
 }
 
 @Composable
-fun OyeVibeApp(
-  viewModel: OyeVibeViewModel = viewModel(),
+fun OyeVibeRoot() {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val firebaseUser by Firebase.auth.authStateFlow()
+    .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+  val user = firebaseUser
+  if (user == null) {
+    AuthScreen(
+      onAuthSuccess = { /* AuthStateListener updates firebaseUser automatically */ },
+    )
+    return
+  }
+
+  key(user.uid) {
+    val viewModel: OyeVibeViewModel = viewModel(
+      key = user.uid,
+      factory = viewModelFactory {
+        initializer {
+          val app = checkNotNull(this[APPLICATION_KEY])
+          val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+          OyeVibeViewModel(
+            repository = FirestoreVoiceRoomRepository(db),
+            currentUserId = user.uid,
+          )
+        }
+      },
+    )
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val performSignOut: () -> Unit = {
+      signOut(
+        credentialManager = credentialManager,
+        scope = scope,
+      )
+    }
+
+    when (val accState = state.accountState) {
+      UserAccountLoadState.Loading -> {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(
+              Brush.verticalGradient(
+                colors = listOf(Color(0xFF130D2B), VoidObsidian, Color(0xFF0B0819))
+              )
+            ),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            CircularProgressIndicator(color = CyberCyan)
+            Text(
+              text = "Syncing your OyeVibe account...",
+              style = MaterialTheme.typography.bodyMedium,
+              color = TextSecondary,
+            )
+          }
+        }
+      }
+
+      UserAccountLoadState.NeedsOnboarding -> {
+        OnboardingProfileScreen(
+          suggestedName = user.displayName ?: "",
+          isSubmitting = state.isCreatingAccount,
+          errorMessage = state.onboardingError,
+          onCreateAccount = viewModel::createNewUserAccount,
+          onSignOut = performSignOut,
+        )
+      }
+
+      is UserAccountLoadState.Error -> {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(VoidObsidian)
+            .padding(24.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          GlassSurfaceBox(modifier = Modifier.widthIn(max = 420.dp)) {
+            Column(
+              modifier = Modifier.padding(24.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Text(
+                text = "Could not load account",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+              )
+              Text(
+                text = accState.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+              )
+              Button(
+                onClick = performSignOut,
+                colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+              ) {
+                Text("Switch Account", color = Color.White)
+              }
+            }
+          }
+        }
+      }
+
+      is UserAccountLoadState.Ready -> {
+        OyeVibeAppContent(
+          viewModel = viewModel,
+          onSignOut = performSignOut,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun OyeVibeAppContent(
+  viewModel: OyeVibeViewModel,
+  onSignOut: () -> Unit,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val snackbarHostState = remember { SnackbarHostState() }
@@ -166,6 +305,7 @@ fun OyeVibeApp(
               onSearchQueryChange = viewModel::updateSearchQuery,
               onJoinRoom = viewModel::requestJoinRoom,
               onOpenWallet = { viewModel.selectTab(MainNavTab.PROFILE) },
+              onOpenCreateRoom = viewModel::openCreateRoomModal,
             )
             MainNavTab.EXPLORE -> ExploreLeaderboardScreen(
               state = state,
@@ -179,6 +319,7 @@ fun OyeVibeApp(
               onUpdateProfile = viewModel::updateProfile,
               onClaimBonus = viewModel::claimDailyCoinsBonus,
               onOpenCreateRoom = viewModel::openCreateRoomModal,
+              onSignOut = onSignOut,
             )
           }
         }

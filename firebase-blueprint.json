@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user's private profile, level, and virtual coin/diamond wallet.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "name": { "type": "string", "description": "Display name chosen by the user." },
+        "handle": { "type": "string", "description": "Unique handle prefixed with @." },
+        "bio": { "type": "string", "description": "Short user bio." },
+        "avatarEmoji": { "type": "string", "description": "Emoji avatar selected by the user." },
+        "gradientStartHex": { "type": "integer", "description": "ARGB hex color start for avatar gradient." },
+        "gradientEndHex": { "type": "integer", "description": "ARGB hex color end for avatar gradient." },
+        "level": { "type": "integer", "description": "User stage level." },
+        "followersCount": { "type": "integer", "description": "Follower count." },
+        "followingCount": { "type": "integer", "description": "Following count." },
+        "coinsBalance": { "type": "integer", "description": "Virtual coins balance." },
+        "diamondsBalance": { "type": "integer", "description": "Earned diamonds balance." },
+        "hostVerified": { "type": "boolean", "description": "Verified host flag." },
+        "dailyBonusDay": { "type": "string", "description": "ISO date string of last daily bonus claim." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of account creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId", "name", "handle", "bio", "avatarEmoji",
+        "gradientStartHex", "gradientEndHex", "level",
+        "followersCount", "followingCount", "coinsBalance",
+        "diamondsBalance", "hostVerified", "createdAt", "updatedAt"
+      ]
+    },
+    "FollowEdge": {
+      "title": "FollowEdge",
+      "description": "User follow relationship stored in user-scoped subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Follower UID." },
+        "targetUserId": { "type": "string", "description": "Followed user UID." },
+        "targetName": { "type": "string", "description": "Display name of followed user." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "targetUserId", "targetName", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public creator profile and leaderboard ranking metrics without PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "name": { "type": "string", "description": "Display name." },
+        "handle": { "type": "string", "description": "User handle." },
+        "avatarEmoji": { "type": "string", "description": "Emoji avatar." },
+        "gradientStartHex": { "type": "integer", "description": "Gradient start color." },
+        "gradientEndHex": { "type": "integer", "description": "Gradient end color." },
+        "level": { "type": "integer", "description": "Stage level." },
+        "coinsSpent": { "type": "integer", "description": "Total virtual coins gifted." },
+        "diamondsEarned": { "type": "integer", "description": "Total diamonds received." },
+        "hostVerified": { "type": "boolean", "description": "Verified host status." },
+        "publicVisible": { "type": "boolean", "description": "Must be true for leaderboard listing." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "userId", "name", "handle", "avatarEmoji",
+        "gradientStartHex", "gradientEndHex", "level",
+        "coinsSpent", "diamondsEarned", "hostVerified",
+        "publicVisible", "createdAt", "updatedAt"
+      ]
+    },
+    "VoiceRoomDoc": {
+      "title": "VoiceRoomDoc",
+      "description": "Live voice chat room state including host, seats, and audience.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "hostHandle": { "type": "string" },
+        "hostEmoji": { "type": "string" },
+        "hostLevel": { "type": "integer" },
+        "hostGradientStartHex": { "type": "integer" },
+        "hostGradientEndHex": { "type": "integer" },
+        "roomCode": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["TRENDING", "MUSIC", "CHILL", "GAMING", "POETRY", "FRIENDS"] },
+        "tag": { "type": "string", "enum": ["LIVE", "PK", "PARTY", "CHILL"] },
+        "wallpaperId": { "type": "string", "enum": ["neon_lounge", "lofi_chill", "gaming_arena", "poetry_starlight"] },
+        "announcement": { "type": "string" },
+        "privateRoom": { "type": "boolean" },
+        "passcode": { "type": "string" },
+        "active": { "type": "boolean" },
+        "listenerCount": { "type": "integer" },
+        "seats": { "type": "array" },
+        "audience": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hostId", "hostName", "hostHandle", "hostEmoji", "hostLevel",
+        "hostGradientStartHex", "hostGradientEndHex", "roomCode", "title",
+        "category", "tag", "wallpaperId", "announcement", "privateRoom",
+        "active", "listenerCount", "seats", "audience", "createdAt", "updatedAt"
+      ]
+    },
+    "RoomMessageDoc": {
+      "title": "RoomMessageDoc",
+      "description": "Live chat message, system event, or virtual gift alert inside a voice room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "roomActive": { "type": "boolean" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderLevel": { "type": "integer" },
+        "text": { "type": "string" },
+        "type": { "type": "string", "enum": ["CHAT", "SYSTEM", "GIFT"] },
+        "giftEmoji": { "type": "string" },
+        "giftName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomActive", "senderId", "senderName", "senderLevel", "text", "type", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-isolated user profile and virtual coin/diamond wallet."
+    },
+    "/users/{userId}/following/{targetUserId}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "User's followed creator edges."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public leaderboard profiles without PII."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/VoiceRoomDoc" },
+      "description": "Live voice chat rooms and speaker seats."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessageDoc" },
+      "description": "Live chat and gift messages inside a voice room."
+    }
+  }
+}

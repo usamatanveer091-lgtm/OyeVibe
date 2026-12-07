@@ -1,0 +1,279 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserAccount(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 30 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 24 &&
+             data.bio is string && data.bio.size() <= 160 &&
+             data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 12 &&
+             data.gradientStartHex is int &&
+             data.gradientEndHex is int &&
+             data.level is int && data.level >= 1 && data.level <= 999 &&
+             data.followersCount is int && data.followersCount >= 0 &&
+             data.followingCount is int && data.followingCount >= 0 &&
+             data.coinsBalance is int && data.coinsBalance >= 0 &&
+             data.diamondsBalance is int && data.diamondsBalance >= 0 &&
+             data.hostVerified is bool &&
+             (!('dailyBonusDay' in data) || (data.dailyBonusDay is string && data.dailyBonusDay.size() <= 20)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFollow(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.targetUserId is string && data.targetUserId.size() >= 1 && data.targetUserId.size() <= 128 &&
+             data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 30 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 30 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 24 &&
+             data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 12 &&
+             data.gradientStartHex is int &&
+             data.gradientEndHex is int &&
+             data.level is int && data.level >= 1 && data.level <= 999 &&
+             data.coinsSpent is int && data.coinsSpent >= 0 &&
+             data.diamondsEarned is int && data.diamondsEarned >= 0 &&
+             data.hostVerified is bool &&
+             data.publicVisible is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoom(data) {
+      return data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+             data.hostName is string && data.hostName.size() >= 2 && data.hostName.size() <= 30 &&
+             data.hostHandle is string && data.hostHandle.size() >= 2 && data.hostHandle.size() <= 24 &&
+             data.hostEmoji is string && data.hostEmoji.size() >= 1 && data.hostEmoji.size() <= 12 &&
+             data.hostLevel is int && data.hostLevel >= 1 && data.hostLevel <= 999 &&
+             data.hostGradientStartHex is int &&
+             data.hostGradientEndHex is int &&
+             data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 12 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 60 &&
+             data.category is string && data.category in ['TRENDING', 'MUSIC', 'CHILL', 'GAMING', 'POETRY', 'FRIENDS'] &&
+             data.tag is string && data.tag in ['LIVE', 'PK', 'PARTY', 'CHILL'] &&
+             data.wallpaperId is string && data.wallpaperId in ['neon_lounge', 'lofi_chill', 'gaming_arena', 'poetry_starlight'] &&
+             data.announcement is string && data.announcement.size() <= 160 &&
+             data.privateRoom is bool &&
+             (!('passcode' in data) || (data.passcode is string && data.passcode.size() <= 12)) &&
+             data.active is bool &&
+             data.listenerCount is int && data.listenerCount >= 0 &&
+             data.seats is list && data.seats.size() == 9 && (data.seats.size() == 0 || data.seats[0] is map) &&
+             data.audience is list && data.audience.size() <= 30 && (data.audience.size() == 0 || data.audience[0] is map) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomMessage(data) {
+      return data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 128 &&
+             data.roomActive is bool &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 30 &&
+             data.senderLevel is int && data.senderLevel >= 0 && data.senderLevel <= 999 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 240 &&
+             data.type is string && data.type in ['CHAT', 'SYSTEM', 'GIFT'] &&
+             (!('giftEmoji' in data) || (data.giftEmoji is string && data.giftEmoji.size() <= 12)) &&
+             (!('giftName' in data) || (data.giftName is string && data.giftName.size() <= 40)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 1. User Account & Wallet (Owner-Isolated)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().hostVerified == false &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'handle', 'bio', 'avatarEmoji',
+                         'gradientStartHex', 'gradientEndHex', 'level',
+                         'followersCount', 'followingCount', 'coinsBalance',
+                         'diamondsBalance', 'hostVerified', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'handle', 'bio', 'avatarEmoji',
+                         'gradientStartHex', 'gradientEndHex', 'level',
+                         'followersCount', 'followingCount', 'coinsBalance',
+                         'diamondsBalance', 'hostVerified', 'dailyBonusDay',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserAccount(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().hostVerified == existing().hostVerified &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'handle', 'bio', 'avatarEmoji',
+                         'gradientStartHex', 'gradientEndHex', 'level',
+                         'followersCount', 'followingCount', 'coinsBalance',
+                         'diamondsBalance', 'dailyBonusDay', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /following/{targetUserId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(targetUserId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(targetUserId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().targetUserId == targetUserId &&
+                         incoming().keys().hasAll(['userId', 'targetUserId', 'targetName', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'targetUserId', 'targetName', 'createdAt']) &&
+                         isValidFollow(incoming());
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(targetUserId) && request.auth.uid == userId;
+      }
+    }
+
+    // 2. Public Profiles & Leaderboards (Zero PII)
+    match /public_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.publicVisible == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().hostVerified == false &&
+                       incoming().publicVisible == true &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'handle', 'avatarEmoji',
+                         'gradientStartHex', 'gradientEndHex', 'level',
+                         'coinsSpent', 'diamondsEarned', 'hostVerified',
+                         'publicVisible', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'handle', 'avatarEmoji',
+                         'gradientStartHex', 'gradientEndHex', 'level',
+                         'coinsSpent', 'diamondsEarned', 'hostVerified',
+                         'publicVisible', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPublicProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().hostVerified == existing().hostVerified &&
+                       incoming().publicVisible == existing().publicVisible &&
+                       incoming().createdAt == existing().createdAt && (
+                         (request.auth.uid == userId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'handle', 'avatarEmoji',
+                             'gradientStartHex', 'gradientEndHex', 'level',
+                             'coinsSpent', 'diamondsEarned', 'updatedAt'
+                           ])
+                         ) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['diamondsEarned', 'updatedAt']) &&
+                           incoming().diamondsEarned >= existing().diamondsEarned)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 3. Live Voice Rooms & Chat Messages
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && resource.data.active == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().hostId == request.auth.uid &&
+                       incoming().active == true &&
+                       incoming().keys().hasAll([
+                         'hostId', 'hostName', 'hostHandle', 'hostEmoji', 'hostLevel',
+                         'hostGradientStartHex', 'hostGradientEndHex', 'roomCode', 'title',
+                         'category', 'tag', 'wallpaperId', 'announcement', 'privateRoom',
+                         'active', 'listenerCount', 'seats', 'audience', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'hostId', 'hostName', 'hostHandle', 'hostEmoji', 'hostLevel',
+                         'hostGradientStartHex', 'hostGradientEndHex', 'roomCode', 'title',
+                         'category', 'tag', 'wallpaperId', 'announcement', 'privateRoom', 'passcode',
+                         'active', 'listenerCount', 'seats', 'audience', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRoom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       isValidRoom(incoming()) &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().createdAt == existing().createdAt && (
+                         (existing().hostId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'category', 'tag', 'wallpaperId', 'announcement',
+                             'privateRoom', 'passcode', 'active', 'listenerCount',
+                             'seats', 'audience', 'updatedAt'
+                           ])
+                         ) ||
+                         (existing().active == true &&
+                           incoming().active == true &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'listenerCount', 'seats', 'audience', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().hostId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(messageId);
+        allow list: if isSignedIn() && isValidId(roomId) && resource.data.roomActive == true;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(messageId) &&
+                         incoming().roomId == roomId &&
+                         incoming().roomActive == true &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'roomId', 'roomActive', 'senderId', 'senderName',
+                           'senderLevel', 'text', 'type', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'roomId', 'roomActive', 'senderId', 'senderName',
+                           'senderLevel', 'text', 'type', 'giftEmoji', 'giftName', 'createdAt'
+                         ]) &&
+                         isValidRoomMessage(incoming()) &&
+                         exists(/databases/$(database)/documents/rooms/$(roomId));
+      }
+    }
+  }
+}

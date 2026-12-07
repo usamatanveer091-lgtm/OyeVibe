@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.LeaderboardPeriod
 import com.example.data.model.LeaderboardTab
+import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
 import com.example.ui.components.GlassSurfaceBox
 import com.example.ui.components.LevelBadge
@@ -60,7 +61,7 @@ fun ExploreLeaderboardScreen(
   state: OyeVibeUiState,
   onSelectTab: (LeaderboardTab) -> Unit,
   onSelectPeriod: (LeaderboardPeriod) -> Unit,
-  onToggleFollow: (String) -> Unit,
+  onToggleFollow: (UserProfile) -> Unit,
   onJoinRoom: (VoiceRoom) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -229,36 +230,62 @@ fun ExploreLeaderboardScreen(
       }
     }
 
-    // Top 3 Podium
-    if (topThree.size >= 3) {
+    if (entries.isEmpty()) {
+      item {
+        GlassSurfaceBox(modifier = Modifier.fillMaxWidth()) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(text = "🏆", fontSize = 32.sp)
+            Text(
+              text = "Be the first creator on the leaderboard!",
+              style = MaterialTheme.typography.titleMedium,
+              color = TextPrimary,
+            )
+            Text(
+              text = "Host a room or send gifts to climb the live community rankings.",
+              style = MaterialTheme.typography.bodySmall,
+              color = TextSecondary,
+            )
+          }
+        }
+      }
+    } else {
+      // Top Podium (1, 2, or 3+ users)
       item {
         PodiumRow(
-          first = topThree[0],
-          second = topThree[1],
-          third = topThree[2],
+          first = topThree.getOrNull(0),
+          second = topThree.getOrNull(1),
+          third = topThree.getOrNull(2),
           tab = state.leaderboardTab,
         )
       }
-    }
 
-    // Ranked List #4+
-    items(remaining, key = { "${state.leaderboardTab}_${state.leaderboardPeriod}_${it.user.id}" }) { entry ->
-      val isFollowed = entry.user.id in state.followedUserIds
-      LeaderboardRowCard(
-        entry = entry,
-        tab = state.leaderboardTab,
-        isFollowed = isFollowed,
-        onToggleFollow = { onToggleFollow(entry.user.id) },
-      )
+      // Show all ranked rows below Podium (or #4+ when 3+ users exist, plus interactive follow rows for #2/#3 if <4)
+      val listEntries = if (entries.size > 3) remaining else entries
+      items(listEntries, key = { "${state.leaderboardTab}_${state.leaderboardPeriod}_${it.user.id}" }) { entry ->
+        val isFollowed = entry.user.id in state.followedUserIds
+        LeaderboardRowCard(
+          entry = entry,
+          tab = state.leaderboardTab,
+          isSelf = entry.user.id == state.currentUser.id,
+          isFollowed = isFollowed,
+          onToggleFollow = { onToggleFollow(entry.user) },
+        )
+      }
     }
   }
 }
 
 @Composable
 private fun PodiumRow(
-  first: LeaderboardEntry,
-  second: LeaderboardEntry,
-  third: LeaderboardEntry,
+  first: LeaderboardEntry?,
+  second: LeaderboardEntry?,
+  third: LeaderboardEntry?,
   tab: LeaderboardTab,
 ) {
   GlassSurfaceBox(
@@ -272,32 +299,42 @@ private fun PodiumRow(
       horizontalArrangement = Arrangement.SpaceEvenly,
       verticalAlignment = Alignment.Bottom,
     ) {
-      PodiumSlot(
-        entry = second,
-        medalEmoji = "🥈",
-        ringColor = Color(0xFFE2E8F0),
-        avatarSize = 58.dp,
-        tab = tab,
-        modifier = Modifier.weight(1f),
-      )
-      PodiumSlot(
-        entry = first,
-        medalEmoji = "👑",
-        ringColor = GoldCoin,
-        avatarSize = 74.dp,
-        tab = tab,
-        modifier = Modifier
-          .weight(1.1f)
-          .padding(bottom = 12.dp),
-      )
-      PodiumSlot(
-        entry = third,
-        medalEmoji = "🥉",
-        ringColor = Color(0xFFF59E0B),
-        avatarSize = 54.dp,
-        tab = tab,
-        modifier = Modifier.weight(1f),
-      )
+      if (second != null) {
+        PodiumSlot(
+          entry = second,
+          medalEmoji = "🥈",
+          ringColor = Color(0xFFE2E8F0),
+          avatarSize = 58.dp,
+          tab = tab,
+          modifier = Modifier.weight(1f),
+        )
+      } else {
+        Spacer(modifier = Modifier.weight(1f))
+      }
+      if (first != null) {
+        PodiumSlot(
+          entry = first,
+          medalEmoji = "👑",
+          ringColor = GoldCoin,
+          avatarSize = 74.dp,
+          tab = tab,
+          modifier = Modifier
+            .weight(1.1f)
+            .padding(bottom = 12.dp),
+        )
+      }
+      if (third != null) {
+        PodiumSlot(
+          entry = third,
+          medalEmoji = "🥉",
+          ringColor = Color(0xFFF59E0B),
+          avatarSize = 54.dp,
+          tab = tab,
+          modifier = Modifier.weight(1f),
+        )
+      } else {
+        Spacer(modifier = Modifier.weight(1f))
+      }
     }
   }
 }
@@ -347,6 +384,7 @@ private fun PodiumSlot(
 private fun LeaderboardRowCard(
   entry: LeaderboardEntry,
   tab: LeaderboardTab,
+  isSelf: Boolean,
   isFollowed: Boolean,
   onToggleFollow: () -> Unit,
 ) {
@@ -397,30 +435,49 @@ private fun LeaderboardRowCard(
         )
       }
 
-      Box(
-        modifier = Modifier
-          .height(34.dp)
-          .clip(RoundedCornerShape(50))
-          .background(
-            if (isFollowed) Color.White.copy(alpha = 0.1f)
-            else NeonPurple.copy(alpha = 0.25f)
+      if (isSelf) {
+        Box(
+          modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(50))
+            .background(CyberCyan.copy(alpha = 0.16f))
+            .border(1.dp, CyberCyan.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .padding(horizontal = 14.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "You",
+            style = MaterialTheme.typography.labelMedium,
+            color = CyberCyan,
+            fontWeight = FontWeight.Bold,
           )
-          .border(
-            1.dp,
-            if (isFollowed) GlassBorder.copy(alpha = 0.35f) else NeonPurple,
-            RoundedCornerShape(50),
+        }
+      } else {
+        Box(
+          modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(50))
+            .background(
+              if (isFollowed) Color.White.copy(alpha = 0.1f)
+              else NeonPurple.copy(alpha = 0.25f)
+            )
+            .border(
+              1.dp,
+              if (isFollowed) GlassBorder.copy(alpha = 0.35f) else NeonPurple,
+              RoundedCornerShape(50),
+            )
+            .clickable(onClick = onToggleFollow)
+            .padding(horizontal = 14.dp)
+            .testTag("follow_button_${entry.user.id}"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = if (isFollowed) "Following" else "Follow",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (isFollowed) TextSecondary else Color.White,
+            fontWeight = FontWeight.SemiBold,
           )
-          .clickable(onClick = onToggleFollow)
-          .padding(horizontal = 14.dp)
-          .testTag("follow_button_${entry.user.id}"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = if (isFollowed) "Following" else "Follow",
-          style = MaterialTheme.typography.labelMedium,
-          color = if (isFollowed) TextSecondary else Color.White,
-          fontWeight = FontWeight.SemiBold,
-        )
+        }
       }
     }
   }
