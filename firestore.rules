@@ -115,6 +115,7 @@ service cloud.firestore {
              data.jazzcashNumber is string && data.jazzcashNumber.size() <= 24 &&
              data.easypaisaTitle is string && data.easypaisaTitle.size() <= 60 &&
              data.easypaisaNumber is string && data.easypaisaNumber.size() <= 24 &&
+             (!('whatsappSupportNumber' in data) || (data.whatsappSupportNumber is string && data.whatsappSupportNumber.size() <= 24)) &&
              data.instructions is string && data.instructions.size() <= 300 &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -124,7 +125,8 @@ service cloud.firestore {
              data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 30 &&
              data.userHandle is string && data.userHandle.size() >= 2 && data.userHandle.size() <= 24 &&
              data.method is string && data.method in ['JAZZCASH', 'EASYPAISA'] &&
-             data.coinsAmount is int && data.coinsAmount >= 100 && data.coinsAmount <= 1000000 &&
+             (!('currencyType' in data) || (data.currencyType is string && data.currencyType in ['COINS', 'DIAMONDS'])) &&
+             data.coinsAmount is int && data.coinsAmount >= 50 && data.coinsAmount <= 1000000 &&
              data.pkrAmount is int && data.pkrAmount >= 10 && data.pkrAmount <= 1000000 &&
              data.senderPhone is string && data.senderPhone.size() >= 7 && data.senderPhone.size() <= 20 &&
              data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 40 &&
@@ -178,8 +180,9 @@ service cloud.firestore {
                          ) ||
                          (isAdmin() &&
                            incoming().coinsBalance >= existing().coinsBalance &&
+                           incoming().diamondsBalance >= existing().diamondsBalance &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'coinsBalance', 'updatedAt'
+                             'coinsBalance', 'diamondsBalance', 'updatedAt'
                            ])
                          )
                        );
@@ -315,7 +318,10 @@ service cloud.firestore {
                            'senderLevel', 'text', 'type', 'giftEmoji', 'giftName', 'createdAt'
                          ]) &&
                          isValidRoomMessage(incoming()) &&
-                         exists(/databases/$(database)/documents/rooms/$(roomId));
+                         (
+                           exists(/databases/$(database)/documents/rooms/$(roomId)) ||
+                           existsAfter(/databases/$(database)/documents/rooms/$(roomId))
+                         );
       }
     }
 
@@ -333,6 +339,7 @@ service cloud.firestore {
                                incoming().keys().hasOnly([
                                  'jazzcashTitle', 'jazzcashNumber',
                                  'easypaisaTitle', 'easypaisaNumber',
+                                 'whatsappSupportNumber',
                                  'instructions', 'updatedAt'
                                ]) &&
                                isValidDepositConfig(incoming());
@@ -347,14 +354,15 @@ service cloud.firestore {
                        isValidId(requestId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().status == 'PENDING' &&
+                       incoming().currencyType in ['COINS', 'DIAMONDS'] &&
                        !('adminNote' in incoming()) &&
                        incoming().keys().hasAll([
-                         'userId', 'userName', 'userHandle', 'method',
+                         'userId', 'userName', 'userHandle', 'method', 'currencyType',
                          'coinsAmount', 'pkrAmount', 'senderPhone',
                          'transactionId', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'userName', 'userHandle', 'method',
+                         'userId', 'userName', 'userHandle', 'method', 'currencyType',
                          'coinsAmount', 'pkrAmount', 'senderPhone',
                          'transactionId', 'status', 'createdAt', 'updatedAt'
                        ]) &&
@@ -368,6 +376,8 @@ service cloud.firestore {
                        incoming().userName == existing().userName &&
                        incoming().userHandle == existing().userHandle &&
                        incoming().method == existing().method &&
+                       ((!('currencyType' in existing()) && !('currencyType' in incoming())) ||
+                         ('currencyType' in existing() && 'currencyType' in incoming() && incoming().currencyType == existing().currencyType)) &&
                        incoming().coinsAmount == existing().coinsAmount &&
                        incoming().pkrAmount == existing().pkrAmount &&
                        incoming().senderPhone == existing().senderPhone &&

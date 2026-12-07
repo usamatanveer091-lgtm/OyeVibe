@@ -101,17 +101,18 @@ function validRoomPayload(hostUid) {
   };
 }
 
-function validDepositRequestPayload(uid) {
+function validDepositRequestPayload(uid, currencyType = "COINS") {
   const now = new Date(Date.now() - 2000);
   return {
     userId: uid,
     userName: "Alice Vibe",
     userHandle: "@alicevibe",
-    method: "JAZZCASH",
-    coinsAmount: 3000,
+    method: currencyType === "DIAMONDS" ? "EASYPAISA" : "JAZZCASH",
+    currencyType,
+    coinsAmount: currencyType === "DIAMONDS" ? 750 : 3000,
     pkrAmount: 500,
     senderPhone: "03001234567",
-    transactionId: "TID99887766",
+    transactionId: currencyType === "DIAMONDS" ? "EP55443322" : "TID99887766",
     status: "PENDING",
     createdAt: now,
     updatedAt: now,
@@ -204,6 +205,7 @@ test("JazzCash / EasyPaisa deposit flow: config, buyer request, spoofed admin re
     jazzcashNumber: "03001112233",
     easypaisaTitle: "Usama Tanveer",
     easypaisaNumber: "03451112233",
+    whatsappSupportNumber: "03001112233",
     instructions: "Send exact PKR and enter TID below.",
     updatedAt: new Date(Date.now() - 500),
   };
@@ -271,6 +273,24 @@ test("JazzCash / EasyPaisa deposit flow: config, buyer request, spoofed admin re
       updatedAt: new Date(Date.now() - 100),
     })
   );
+
+  // Alice also submits an EasyPaisa DIAMONDS deposit request, and admin approves & credits diamondsBalance
+  await assertSucceeds(
+    aliceDb.collection("deposit_requests").doc("dep_diamond_1").set(validDepositRequestPayload(ALICE_UID, "DIAMONDS"))
+  );
+  await assertSucceeds(
+    adminDb.collection("deposit_requests").doc("dep_diamond_1").update({
+      status: "APPROVED",
+      adminNote: "Verified EasyPaisa Diamonds",
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      diamondsBalance: 750,
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
 });
 
 test("Public profiles leaderboard query and diamond gift award", async () => {
@@ -299,11 +319,27 @@ test("Public profiles leaderboard query and diamond gift award", async () => {
   );
 });
 
-test("Rooms lifecycle, participant seat join, and room messages", async () => {
+test("Rooms lifecycle, atomic batch room creation, participant seat join, and room messages", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
 
-  await assertSucceeds(aliceDb.collection("rooms").doc("room_1").set(validRoomPayload(ALICE_UID)));
+  // Atomic createRoom batch: room doc + initial system message created together
+  const createBatch = aliceDb.batch();
+  createBatch.set(aliceDb.collection("rooms").doc("room_1"), validRoomPayload(ALICE_UID));
+  createBatch.set(
+    aliceDb.collection("rooms").doc("room_1").collection("messages").doc("msg_init"),
+    {
+      roomId: "room_1",
+      roomActive: true,
+      senderId: ALICE_UID,
+      senderName: "Alice Vibe",
+      senderLevel: 1,
+      text: "Room created! Share ID #849201 with friends.",
+      type: "SYSTEM",
+      createdAt: new Date(Date.now() - 1500),
+    }
+  );
+  await assertSucceeds(createBatch.commit());
 
   await assertSucceeds(bobDb.collection("rooms").where("active", "==", true).get());
   await assertFails(bobDb.collection("rooms").get());

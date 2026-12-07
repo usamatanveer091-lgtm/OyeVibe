@@ -783,7 +783,7 @@ class OyeVibeViewModel(
       )
       _uiState.update { it.copy(isSubmittingDeposit = false) }
       if (result.isSuccess) {
-        showToast("Deposit request submitted! Coins will be added once verified by admin.")
+        showToast("${coinPackage.currency.label} deposit request submitted! Added once verified by admin.")
       } else {
         showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to submit deposit request")
       }
@@ -795,6 +795,7 @@ class OyeVibeViewModel(
     jazzcashNumber: String,
     easypaisaTitle: String,
     easypaisaNumber: String,
+    whatsappSupportNumber: String,
     instructions: String,
   ) {
     if (!repository.isCurrentUserAdmin()) return
@@ -806,12 +807,13 @@ class OyeVibeViewModel(
           jazzcashNumber = jazzcashNumber,
           easypaisaTitle = easypaisaTitle,
           easypaisaNumber = easypaisaNumber,
+          whatsappSupportNumber = whatsappSupportNumber,
           instructions = instructions,
         )
       )
       _uiState.update { it.copy(isSavingDepositConfig = false) }
       if (result.isSuccess) {
-        showToast("JazzCash & EasyPaisa numbers saved!")
+        showToast("Payment & WhatsApp support numbers saved!")
       } else {
         showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to save payment settings")
       }
@@ -830,7 +832,7 @@ class OyeVibeViewModel(
       _uiState.update { it.copy(reviewingDepositId = null) }
       if (result.isSuccess) {
         if (approve) {
-          showToast("+${request.coinsAmount} Coins sent to ${request.userName}!")
+          showToast("+${request.coinsAmount} ${request.currency.label} sent to ${request.userName}!")
         } else {
           showToast("Deposit request rejected.")
         }

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,9 +80,11 @@ fun ProfileScreen(
   onOpenBuyCoins: () -> Unit,
   onOpenAdminDesk: () -> Unit,
   onOpenCreateRoom: () -> Unit,
+  onShowToast: (String) -> Unit,
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val user = state.currentUser
   var showEditDialog by remember { mutableStateOf(false) }
 
@@ -287,9 +291,9 @@ fun ProfileScreen(
               )
               Text(
                 text = if (myPendingDeposits > 0) {
-                  "Buy Coins • $myPendingDeposits Pending"
+                  "Buy Coins & Diamonds • $myPendingDeposits Pending"
                 } else {
-                  "Buy Coins (JazzCash / EasyPaisa)"
+                  "Buy Coins & Diamonds (JazzCash / EasyPaisa)"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.Black,
@@ -337,7 +341,7 @@ fun ProfileScreen(
                     fontWeight = FontWeight.Bold,
                   )
                   Text(
-                    text = "Manage JazzCash/EasyPaisa & approve coins",
+                    text = "Manage JazzCash/EasyPaisa & approve deposits",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                   )
@@ -419,6 +423,81 @@ fun ProfileScreen(
               text = "+ Start Hosting Your Own Room",
               style = MaterialTheme.typography.labelLarge,
               color = CyberCyan,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+
+    // WhatsApp Customer Support Card
+    item {
+      val supportPhone = state.depositConfig.whatsappSupportNumber
+      GlassSurfaceBox(
+        modifier = Modifier.fillMaxWidth(),
+        borderBrush = Brush.horizontalGradient(listOf(EmeraldLive.copy(alpha = 0.7f), CyberCyan.copy(alpha = 0.5f))),
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.SupportAgent,
+              contentDescription = "WhatsApp Customer Support",
+              tint = EmeraldLive,
+              modifier = Modifier.size(24.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Customer Support",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = if (supportPhone.isNotBlank()) {
+                  "24/7 WhatsApp help for Coins, Diamonds & Rooms"
+                } else {
+                  "Owner can set WhatsApp number inside Admin Coin Desk"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+              )
+            }
+          }
+
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(EmeraldLive)
+              .clickable {
+                if (supportPhone.isBlank()) {
+                  onShowToast("WhatsApp support number is not configured yet.")
+                } else {
+                  val msg = "Assalam-o-Alaikum OyeVibe Support! My account is ${user.name} (${user.handle}). I need help."
+                  openWhatsAppSupport(
+                    context = context,
+                    rawPhone = supportPhone,
+                    message = msg,
+                    onUnavailable = onShowToast,
+                  )
+                }
+              }
+              .testTag("profile_whatsapp_support_button"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "💬 Chat on WhatsApp Support",
+              style = MaterialTheme.typography.labelLarge,
+              color = Color.White,
               fontWeight = FontWeight.Bold,
             )
           }

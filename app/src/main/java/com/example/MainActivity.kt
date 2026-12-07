@@ -322,6 +322,7 @@ fun OyeVibeAppContent(
               onOpenBuyCoins = viewModel::openBuyCoinsSheet,
               onOpenAdminDesk = viewModel::openAdminDeskSheet,
               onOpenCreateRoom = viewModel::openCreateRoomModal,
+              onShowToast = viewModel::showToast,
               onSignOut = onSignOut,
             )
           }

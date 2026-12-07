@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.CoinPackage
+import com.example.data.model.DepositCurrency
 import com.example.data.model.DepositPaymentConfig
 import com.example.data.model.DepositRequest
 import com.example.data.model.DepositStatus
@@ -363,10 +364,14 @@ class FirestoreVoiceRoomRepository(
   }
 
   fun getCoinPackages(): List<CoinPackage> = listOf(
-    CoinPackage("pkg_1k", coins = 1000, pricePkr = 200),
-    CoinPackage("pkg_3k", coins = 3000, pricePkr = 500, bonusLabel = "Popular"),
-    CoinPackage("pkg_7k", coins = 7000, pricePkr = 1000, bonusLabel = "+1,000 Bonus"),
-    CoinPackage("pkg_15k", coins = 15000, pricePkr = 2000, bonusLabel = "Best Value"),
+    CoinPackage("pkg_1k", coins = 1000, pricePkr = 200, currency = DepositCurrency.COINS),
+    CoinPackage("pkg_3k", coins = 3000, pricePkr = 500, currency = DepositCurrency.COINS, bonusLabel = "Popular"),
+    CoinPackage("pkg_7k", coins = 7000, pricePkr = 1000, currency = DepositCurrency.COINS, bonusLabel = "+1,000 Bonus"),
+    CoinPackage("pkg_15k", coins = 15000, pricePkr = 2000, currency = DepositCurrency.COINS, bonusLabel = "Best Value"),
+    CoinPackage("pkg_d250", coins = 250, pricePkr = 200, currency = DepositCurrency.DIAMONDS),
+    CoinPackage("pkg_d750", coins = 750, pricePkr = 500, currency = DepositCurrency.DIAMONDS, bonusLabel = "Popular"),
+    CoinPackage("pkg_d1800", coins = 1800, pricePkr = 1000, currency = DepositCurrency.DIAMONDS, bonusLabel = "+300 Bonus"),
+    CoinPackage("pkg_d4000", coins = 4000, pricePkr = 2000, currency = DepositCurrency.DIAMONDS, bonusLabel = "Best Value"),
   )
 
   fun observeDepositConfig(currentUserId: String): Flow<DepositPaymentConfig> = flow {
@@ -387,6 +392,7 @@ class FirestoreVoiceRoomRepository(
               jazzcashNumber = snapshot.getString("jazzcashNumber") ?: "",
               easypaisaTitle = snapshot.getString("easypaisaTitle") ?: "",
               easypaisaNumber = snapshot.getString("easypaisaNumber") ?: "",
+              whatsappSupportNumber = snapshot.getString("whatsappSupportNumber") ?: "",
               instructions = snapshot.getString("instructions")
                 ?: DepositPaymentConfig().instructions,
             )
@@ -416,6 +422,7 @@ class FirestoreVoiceRoomRepository(
           "jazzcashNumber" to config.jazzcashNumber.trim().take(24),
           "easypaisaTitle" to config.easypaisaTitle.trim().take(60),
           "easypaisaNumber" to config.easypaisaNumber.trim().take(24),
+          "whatsappSupportNumber" to config.whatsappSupportNumber.trim().take(24),
           "instructions" to config.instructions.trim().take(300)
             .ifEmpty { DepositPaymentConfig().instructions },
           "updatedAt" to FieldValue.serverTimestamp(),
@@ -508,11 +515,13 @@ class FirestoreVoiceRoomRepository(
     return try {
       val uid = requireUserId()
       check(uid == user.id) { "Signed-in user mismatch" }
+      val safeHandle = user.handle.trim().take(24).let { if (it.length >= 2) it else "@oyevibe" }
       val payload = mapOf(
         "userId" to uid,
         "userName" to user.name.take(30).ifEmpty { "OyeVibe User" },
-        "userHandle" to user.handle.take(24).ifEmpty { "@oyevibe" },
+        "userHandle" to safeHandle,
         "method" to method.name,
+        "currencyType" to coinPackage.currency.name,
         "coinsAmount" to coinPackage.coins.toLong(),
         "pkrAmount" to coinPackage.pricePkr.toLong(),
         "senderPhone" to cleanPhone,
@@ -541,8 +550,9 @@ class FirestoreVoiceRoomRepository(
       requireUserId()
       val batch = db.batch()
       val status = if (approve) DepositStatus.APPROVED.name else DepositStatus.REJECTED.name
+      val currencyLabel = request.currency.label
       val cleanNote = adminNote.trim().take(120)
-        .ifEmpty { if (approve) "Verified & Coins Added" else "Payment not verified" }
+        .ifEmpty { if (approve) "Verified & $currencyLabel Added" else "Payment not verified" }
       batch.update(
         db.collection("deposit_requests").document(request.id),
         mapOf(
@@ -552,10 +562,15 @@ class FirestoreVoiceRoomRepository(
         ),
       )
       if (approve) {
+        val balanceField = if (request.currency == DepositCurrency.DIAMONDS) {
+          "diamondsBalance"
+        } else {
+          "coinsBalance"
+        }
         batch.update(
           db.collection("users").document(request.userId),
           mapOf(
-            "coinsBalance" to FieldValue.increment(request.coinsAmount.toLong()),
+            balanceField to FieldValue.increment(request.coinsAmount.toLong()),
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
         )
@@ -575,6 +590,8 @@ class FirestoreVoiceRoomRepository(
     val userId = data["userId"] as? String ?: return null
     val rawMethod = data["method"] as? String ?: "JAZZCASH"
     val method = enumValues<PaymentMethod>().firstOrNull { it.name == rawMethod } ?: PaymentMethod.JAZZCASH
+    val rawCurrency = data["currencyType"] as? String ?: "COINS"
+    val currency = enumValues<DepositCurrency>().firstOrNull { it.name == rawCurrency } ?: DepositCurrency.COINS
     val rawStatus = data["status"] as? String ?: "PENDING"
     val status = enumValues<DepositStatus>().firstOrNull { it.name == rawStatus } ?: DepositStatus.PENDING
     val ts = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -585,6 +602,7 @@ class FirestoreVoiceRoomRepository(
       userName = data["userName"] as? String ?: "User",
       userHandle = data["userHandle"] as? String ?: "@user",
       method = method,
+      currency = currency,
       coinsAmount = (data["coinsAmount"] as? Number)?.toInt() ?: 0,
       pkrAmount = (data["pkrAmount"] as? Number)?.toInt() ?: 0,
       senderPhone = data["senderPhone"] as? String ?: "",

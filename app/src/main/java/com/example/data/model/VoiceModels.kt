@@ -146,6 +146,11 @@ enum class PaymentMethod(val displayName: String, val badgeEmoji: String) {
   EASYPAISA("EasyPaisa", "💚"),
 }
 
+enum class DepositCurrency(val label: String, val badgeEmoji: String) {
+  COINS("Coins", "🪙"),
+  DIAMONDS("Diamonds", "💎"),
+}
+
 enum class DepositStatus(val label: String) {
   PENDING("Pending Approval"),
   APPROVED("Approved"),
@@ -156,6 +161,7 @@ data class CoinPackage(
   val id: String,
   val coins: Int,
   val pricePkr: Int,
+  val currency: DepositCurrency = DepositCurrency.COINS,
   val bonusLabel: String? = null,
 )
 
@@ -164,6 +170,7 @@ data class DepositPaymentConfig(
   val jazzcashNumber: String = "",
   val easypaisaTitle: String = "",
   val easypaisaNumber: String = "",
+  val whatsappSupportNumber: String = "",
   val instructions: String = "Send exact PKR amount to JazzCash or EasyPaisa above, then enter your sender number & Transaction ID (TID).",
 )
 
@@ -173,6 +180,7 @@ data class DepositRequest(
   val userName: String,
   val userHandle: String,
   val method: PaymentMethod,
+  val currency: DepositCurrency = DepositCurrency.COINS,
   val coinsAmount: Int,
   val pkrAmount: Int,
   val senderPhone: String,

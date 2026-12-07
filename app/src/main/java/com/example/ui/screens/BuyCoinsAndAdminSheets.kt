@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CoinPackage
+import com.example.data.model.DepositCurrency
 import com.example.data.model.DepositRequest
 import com.example.data.model.DepositStatus
 import com.example.data.model.PaymentMethod
@@ -68,6 +74,7 @@ import com.example.ui.state.OyeVibeUiState
 import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.DeepSpaceSurface
+import com.example.ui.theme.DiamondBlue
 import com.example.ui.theme.ElectricPink
 import com.example.ui.theme.ElevatedCardSurface
 import com.example.ui.theme.EmeraldLive
@@ -90,11 +97,16 @@ fun BuyCoinsSheet(
   onDismiss: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val context = LocalContext.current
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
+  var supportError by remember { mutableStateOf<String?>(null) }
 
-  val packages = state.coinPackages
-  var selectedPackage by remember(packages) { mutableStateOf(packages.firstOrNull()) }
+  var selectedCurrency by remember { mutableStateOf(DepositCurrency.COINS) }
+  val filteredPackages = remember(state.coinPackages, selectedCurrency) {
+    state.coinPackages.filter { it.currency == selectedCurrency }
+  }
+  var selectedPackage by remember(filteredPackages) { mutableStateOf(filteredPackages.firstOrNull()) }
   var selectedMethod by remember { mutableStateOf(PaymentMethod.JAZZCASH) }
   var senderPhone by remember { mutableStateOf("") }
   var transactionId by remember { mutableStateOf("") }
@@ -149,7 +161,7 @@ fun BuyCoinsSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Buy Coins",
+            text = "Buy Coins & Diamonds",
             style = MaterialTheme.typography.headlineSmall,
             color = TextPrimary,
           )
@@ -159,17 +171,54 @@ fun BuyCoinsSheet(
             color = CyberCyan,
           )
         }
-        CurrencyPill(emoji = "🪙", amount = state.currentUser.coinsBalance, accentColor = GoldCoin)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          CurrencyPill(emoji = "🪙", amount = state.currentUser.coinsBalance, accentColor = GoldCoin)
+          CurrencyPill(emoji = "💎", amount = state.currentUser.diamondsBalance, accentColor = DiamondBlue)
+        }
       }
 
-      // Step 1: Choose Coin Package
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      // Step 1: Choose Currency (Coins vs Diamonds) & Package
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text = "1. Select Coin Package",
+          text = "1. Select Coins or Diamonds",
           style = MaterialTheme.typography.titleSmall,
           color = TextPrimary,
         )
-        packages.chunked(2).forEach { rowPackages ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          DepositCurrency.entries.forEach { currency ->
+            val selected = selectedCurrency == currency
+            val accent = if (currency == DepositCurrency.DIAMONDS) DiamondBlue else GoldCoin
+            Row(
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (selected) accent.copy(alpha = 0.2f) else ElevatedCardSurface)
+                .border(
+                  width = if (selected) 1.5.dp else 1.dp,
+                  color = if (selected) accent else GlassBorder.copy(alpha = 0.3f),
+                  shape = RoundedCornerShape(14.dp),
+                )
+                .clickable { selectedCurrency = currency }
+                .testTag("deposit_currency_${currency.name.lowercase()}"),
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(text = currency.badgeEmoji, fontSize = 16.sp)
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = currency.label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) accent else TextSecondary,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+        filteredPackages.chunked(2).forEach { rowPackages ->
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -322,7 +371,7 @@ fun BuyCoinsSheet(
 
               selectedPackage?.let { pkg ->
                 Text(
-                  text = "Send Rs. ${formatInteger(pkg.pricePkr)} for ${formatInteger(pkg.coins)} Coins",
+                  text = "Send Rs. ${formatInteger(pkg.pricePkr)} for ${formatInteger(pkg.coins)} ${pkg.currency.label}",
                   style = MaterialTheme.typography.labelMedium,
                   color = CyberCyan,
                   fontWeight = FontWeight.SemiBold,
@@ -455,6 +504,90 @@ fun BuyCoinsSheet(
           }
         }
       }
+
+      // WhatsApp Customer Support Card
+      GlassSurfaceBox(
+        modifier = Modifier.fillMaxWidth(),
+        borderBrush = Brush.horizontalGradient(listOf(EmeraldLive.copy(alpha = 0.7f), CyberCyan.copy(alpha = 0.4f))),
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.SupportAgent,
+              contentDescription = "WhatsApp Customer Support",
+              tint = EmeraldLive,
+              modifier = Modifier.size(24.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "WhatsApp Customer Support",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = if (config.whatsappSupportNumber.isNotBlank()) {
+                  "Need help with Coins or Diamonds deposit? Chat on WhatsApp"
+                } else {
+                  "Owner will configure WhatsApp support number soon"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+              )
+            }
+          }
+
+          if (supportError != null) {
+            Text(
+              text = supportError ?: "",
+              style = MaterialTheme.typography.labelSmall,
+              color = AmberWarm,
+            )
+          }
+
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(
+                if (config.whatsappSupportNumber.isNotBlank()) EmeraldLive
+                else ElevatedCardSurface
+              )
+              .clickable(enabled = config.whatsappSupportNumber.isNotBlank()) {
+                supportError = null
+                val prefilled = "Assalam-o-Alaikum OyeVibe Support! My account is ${state.currentUser.name} (${state.currentUser.handle}). I need help with my Coins/Diamonds deposit."
+                openWhatsAppSupport(
+                  context = context,
+                  rawPhone = config.whatsappSupportNumber,
+                  message = prefilled,
+                  onUnavailable = { err -> supportError = err },
+                )
+              }
+              .testTag("buy_sheet_whatsapp_support_button"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = if (config.whatsappSupportNumber.isNotBlank()) {
+                "💬 Contact WhatsApp Support"
+              } else {
+                "WhatsApp Support Unavailable"
+              },
+              style = MaterialTheme.typography.labelLarge,
+              color = if (config.whatsappSupportNumber.isNotBlank()) Color.White else TextMuted,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
     }
   }
 }
@@ -466,15 +599,16 @@ private fun CoinPackageCard(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val accent = if (pkg.currency == DepositCurrency.DIAMONDS) DiamondBlue else GoldCoin
   Column(
     modifier = modifier
       .clip(RoundedCornerShape(16.dp))
       .background(
-        if (selected) GoldCoin.copy(alpha = 0.16f) else ElevatedCardSurface
+        if (selected) accent.copy(alpha = 0.16f) else ElevatedCardSurface
       )
       .border(
         width = if (selected) 1.8.dp else 1.dp,
-        color = if (selected) GoldCoin else GlassBorder.copy(alpha = 0.3f),
+        color = if (selected) accent else GlassBorder.copy(alpha = 0.3f),
         shape = RoundedCornerShape(16.dp),
       )
       .clickable(onClick = onClick)
@@ -486,7 +620,7 @@ private fun CoinPackageCard(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text(text = "🪙", fontSize = 18.sp)
+      Text(text = pkg.currency.badgeEmoji, fontSize = 18.sp)
       if (!pkg.bonusLabel.isNullOrBlank()) {
         Box(
           modifier = Modifier
@@ -504,7 +638,7 @@ private fun CoinPackageCard(
       }
     }
     Text(
-      text = "${formatInteger(pkg.coins)} Coins",
+      text = "${formatInteger(pkg.coins)} ${pkg.currency.label}",
       style = MaterialTheme.typography.titleMedium,
       color = TextPrimary,
       fontWeight = FontWeight.Bold,
@@ -512,7 +646,7 @@ private fun CoinPackageCard(
     Text(
       text = "Rs. ${formatInteger(pkg.pricePkr)}",
       style = MaterialTheme.typography.labelLarge,
-      color = GoldCoin,
+      color = accent,
       fontWeight = FontWeight.Bold,
     )
   }
@@ -542,7 +676,7 @@ private fun MyDepositHistoryCard(req: DepositRequest) {
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "🪙 ${formatInteger(req.coinsAmount)} Coins • Rs. ${formatInteger(req.pkrAmount)}",
+          text = "${req.currency.badgeEmoji} ${formatInteger(req.coinsAmount)} ${req.currency.label} • Rs. ${formatInteger(req.pkrAmount)}",
           style = MaterialTheme.typography.titleSmall,
           color = TextPrimary,
           fontWeight = FontWeight.Bold,
@@ -588,6 +722,7 @@ fun AdminCoinDeskSheet(
     jazzcashNumber: String,
     easypaisaTitle: String,
     easypaisaNumber: String,
+    whatsappSupportNumber: String,
     instructions: String,
   ) -> Unit,
   onReviewDeposit: (request: DepositRequest, approve: Boolean, adminNote: String) -> Unit,
@@ -596,13 +731,16 @@ fun AdminCoinDeskSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showConfigEditor by remember {
     mutableStateOf(
-      state.depositConfig.jazzcashNumber.isBlank() && state.depositConfig.easypaisaNumber.isBlank()
+      state.depositConfig.jazzcashNumber.isBlank() &&
+        state.depositConfig.easypaisaNumber.isBlank() &&
+        state.depositConfig.whatsappSupportNumber.isBlank()
     )
   }
   var jazzcashTitle by remember(state.depositConfig) { mutableStateOf(state.depositConfig.jazzcashTitle) }
   var jazzcashNumber by remember(state.depositConfig) { mutableStateOf(state.depositConfig.jazzcashNumber) }
   var easypaisaTitle by remember(state.depositConfig) { mutableStateOf(state.depositConfig.easypaisaTitle) }
   var easypaisaNumber by remember(state.depositConfig) { mutableStateOf(state.depositConfig.easypaisaNumber) }
+  var whatsappSupportNumber by remember(state.depositConfig) { mutableStateOf(state.depositConfig.whatsappSupportNumber) }
   var instructions by remember(state.depositConfig) { mutableStateOf(state.depositConfig.instructions) }
   var showPendingOnly by remember { mutableStateOf(true) }
 
@@ -751,6 +889,19 @@ fun AdminCoinDeskSheet(
                 .testTag("admin_easypaisa_number_input"),
             )
             OutlinedTextField(
+              value = whatsappSupportNumber,
+              onValueChange = { if (it.length <= 24) whatsappSupportNumber = it },
+              label = { Text("WhatsApp Support Number") },
+              placeholder = { Text("03XX-XXXXXXX or +923XX...") },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+              colors = adminTextFieldColors(EmeraldLive),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_whatsapp_support_input"),
+            )
+            OutlinedTextField(
               value = instructions,
               onValueChange = { if (it.length <= 300) instructions = it },
               label = { Text("Instructions for Buyers") },
@@ -769,6 +920,7 @@ fun AdminCoinDeskSheet(
                   jazzcashNumber,
                   easypaisaTitle,
                   easypaisaNumber,
+                  whatsappSupportNumber,
                   instructions,
                 )
               },
@@ -905,10 +1057,11 @@ private fun AdminDepositReviewCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
+          val currencyAccent = if (req.currency == DepositCurrency.DIAMONDS) DiamondBlue else GoldCoin
           Text(
-            text = "🪙 ${formatInteger(req.coinsAmount)} Coins • Rs. ${formatInteger(req.pkrAmount)}",
+            text = "${req.currency.badgeEmoji} ${formatInteger(req.coinsAmount)} ${req.currency.label} • Rs. ${formatInteger(req.pkrAmount)}",
             style = MaterialTheme.typography.titleMedium,
-            color = GoldCoin,
+            color = currencyAccent,
             fontWeight = FontWeight.Bold,
           )
         }
@@ -992,12 +1145,12 @@ private fun AdminDepositReviewCard(
             } else {
               Icon(
                 imageVector = Icons.Filled.CheckCircle,
-                contentDescription = "Approve & send coins",
+                contentDescription = "Approve & send ${req.currency.label}",
                 tint = Color.White,
                 modifier = Modifier.size(18.dp),
               )
               Spacer(modifier = Modifier.width(6.dp))
-              Text("Approve & Send Coins", color = Color.White, fontWeight = FontWeight.Bold)
+              Text("Approve & Send ${req.currency.label}", color = Color.White, fontWeight = FontWeight.Bold)
             }
           }
         }
@@ -1024,4 +1177,31 @@ private fun adminTextFieldColors(accent: Color) = OutlinedTextFieldDefaults.colo
 
 private fun formatInteger(value: Int): String {
   return NumberFormat.getIntegerInstance(Locale.US).format(value)
+}
+
+fun openWhatsAppSupport(
+  context: Context,
+  rawPhone: String,
+  message: String,
+  onUnavailable: (String) -> Unit,
+) {
+  val digitsOnly = rawPhone.filter { it.isDigit() }
+  val international = when {
+    digitsOnly.startsWith("03") && digitsOnly.length == 11 -> "92" + digitsOnly.drop(1)
+    digitsOnly.startsWith("00") && digitsOnly.length > 4 -> digitsOnly.drop(2)
+    else -> digitsOnly
+  }
+  if (international.length < 10) {
+    onUnavailable("Invalid WhatsApp support number configured.")
+    return
+  }
+  val url = "https://wa.me/$international?text=${Uri.encode(message)}"
+  try {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
+  } catch (_: Exception) {
+    onUnavailable("Unable to open WhatsApp. Support number: $rawPhone")
+  }
 }

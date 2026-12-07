@@ -128,6 +128,7 @@
         "jazzcashNumber": { "type": "string" },
         "easypaisaTitle": { "type": "string" },
         "easypaisaNumber": { "type": "string" },
+        "whatsappSupportNumber": { "type": "string" },
         "instructions": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -142,6 +143,7 @@
         "userName": { "type": "string" },
         "userHandle": { "type": "string" },
         "method": { "type": "string", "enum": ["JAZZCASH", "EASYPAISA"] },
+        "currencyType": { "type": "string", "enum": ["COINS", "DIAMONDS"] },
         "coinsAmount": { "type": "integer" },
         "pkrAmount": { "type": "integer" },
         "senderPhone": { "type": "string" },
@@ -152,7 +154,7 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId", "userName", "userHandle", "method", "coinsAmount", "pkrAmount",
+        "userId", "userName", "userHandle", "method", "currencyType", "coinsAmount", "pkrAmount",
         "senderPhone", "transactionId", "status", "createdAt", "updatedAt"
       ]
     }
