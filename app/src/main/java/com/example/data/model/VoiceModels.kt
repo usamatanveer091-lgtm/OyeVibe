@@ -1,0 +1,142 @@
+package com.example.data.model
+
+import androidx.annotation.DrawableRes
+import com.example.R
+
+enum class RoomCategory(val displayName: String, val emoji: String) {
+  TRENDING("Trending", "🔥"),
+  MUSIC("Music", "🎵"),
+  CHILL("Chill", "🌙"),
+  GAMING("Gaming", "🎮"),
+  POETRY("Poetry", "✨"),
+  FRIENDS("Friends", "💬"),
+}
+
+enum class RoomTag(val label: String) {
+  LIVE("LIVE"),
+  PK("PK BATTLE"),
+  PARTY("PARTY"),
+  CHILL("CHILL"),
+}
+
+enum class RoomWallpaper(
+  val id: String,
+  val label: String,
+  @DrawableRes val drawableRes: Int,
+  val accentColorHex: Long,
+) {
+  NEON_LOUNGE("neon_lounge", "Neon Club", R.drawable.img_room_neon_lounge, 0xFFEC4899),
+  LOFI_CHILL("lofi_chill", "Midnight Rooftop", R.drawable.img_room_lofi_chill, 0xFF8B5CF6),
+  GAMING_ARENA("gaming_arena", "Cyber Arena", R.drawable.img_room_gaming_arena, 0xFF06B6D4),
+  POETRY_STARLIGHT("poetry_starlight", "Starlight Stage", R.drawable.img_room_poetry_starlight, 0xFFF43F5E),
+}
+
+data class UserProfile(
+  val id: String,
+  val name: String,
+  val handle: String,
+  val bio: String,
+  val level: Int,
+  val avatarEmoji: String,
+  val gradientStartHex: Long,
+  val gradientEndHex: Long,
+  val followersCount: Int,
+  val followingCount: Int,
+  val coinsBalance: Int,
+  val diamondsBalance: Int,
+  val isHostVerified: Boolean = false,
+)
+
+data class SpeakerSeat(
+  val seatNumber: Int, // 0 = Host seat, 1..8 = Guest speaker seats
+  val occupant: UserProfile? = null,
+  val isMuted: Boolean = false,
+  val isSpeaking: Boolean = false,
+  val isLocked: Boolean = false,
+  val audioLevel: Float = 0f,
+) {
+  val isHostSeat: Boolean get() = seatNumber == 0
+  val isOccupied: Boolean get() = occupant != null
+}
+
+enum class MessageType {
+  CHAT,
+  SYSTEM,
+  GIFT,
+}
+
+data class RoomMessage(
+  val id: String,
+  val senderName: String,
+  val senderLevel: Int = 1,
+  val text: String,
+  val type: MessageType = MessageType.CHAT,
+  val giftEmoji: String? = null,
+  val giftName: String? = null,
+  val timestampMs: Long = System.currentTimeMillis(),
+)
+
+data class FloatingReaction(
+  val id: String,
+  val emoji: String,
+  val horizontalFraction: Float,
+  val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+enum class GiftTier {
+  COMMON,
+  RARE,
+  LEGENDARY,
+}
+
+data class VirtualGift(
+  val id: String,
+  val name: String,
+  val emoji: String,
+  val costCoins: Int,
+  val tier: GiftTier,
+  val accentColorHex: Long,
+  val tagline: String,
+)
+
+data class ActiveGiftCelebration(
+  val id: String,
+  val gift: VirtualGift,
+  val senderName: String,
+  val recipientName: String,
+  val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+data class VoiceRoom(
+  val id: String,
+  val roomCode: String,
+  val title: String,
+  val category: RoomCategory,
+  val tag: RoomTag,
+  val host: UserProfile,
+  val wallpaper: RoomWallpaper,
+  val listenerCount: Int,
+  val isPrivate: Boolean = false,
+  val password: String? = null,
+  val seats: List<SpeakerSeat>,
+  val audience: List<UserProfile>,
+  val messages: List<RoomMessage>,
+  val announcement: String = "Welcome! Be kind, drop a vibe & tap an empty seat to join the mic.",
+)
+
+enum class LeaderboardPeriod(val label: String) {
+  DAILY("Daily"),
+  WEEKLY("Weekly"),
+}
+
+enum class LeaderboardTab(val label: String) {
+  TOP_GIFTERS("Top Gifters"),
+  TOP_HOSTS("Top Hosts"),
+}
+
+data class LeaderboardEntry(
+  val rank: Int,
+  val user: UserProfile,
+  val score: Int,
+  val metricLabel: String,
+)

@@ -1,0 +1,6 @@
+{
+  "name": "OyeVibe",
+  "description": "A vibrant real-time social voice chat room and live audio streaming app with interactive speaker seats, virtual gifting, live chat, and leaderboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
