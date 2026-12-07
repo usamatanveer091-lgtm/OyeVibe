@@ -31,9 +31,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
@@ -77,6 +79,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.engine.FirestoreVoiceRoomRepository
 import com.example.data.engine.UserAccountLoadState
+import com.example.data.engine.WebRtcVoiceAudioEngine
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.signOut
 import com.example.data.model.VoiceRoom
@@ -87,6 +90,8 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BuyCoinsSheet
 import com.example.ui.screens.CreateRoomSheet
 import com.example.ui.screens.ExploreLeaderboardScreen
+import com.example.ui.screens.FriendsChatScreen
+import com.example.ui.screens.GamesArcadeDialog
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveRoomScreen
 import com.example.ui.screens.OnboardingProfileScreen
@@ -150,6 +155,11 @@ fun OyeVibeRoot() {
           OyeVibeViewModel(
             repository = FirestoreVoiceRoomRepository(db),
             currentUserId = user.uid,
+            audioEngine = WebRtcVoiceAudioEngine(
+              context = app.applicationContext,
+              db = db,
+              currentUserId = user.uid,
+            ),
           )
         }
       },
@@ -308,13 +318,22 @@ fun OyeVibeAppContent(
               onJoinRoom = viewModel::requestJoinRoom,
               onOpenWallet = viewModel::openBuyCoinsSheet,
               onOpenCreateRoom = viewModel::openCreateRoomModal,
+              onOpenGamesHub = { viewModel.openGamesHub() },
+              onOpenFriendsChat = { viewModel.selectTab(MainNavTab.CHAT) },
             )
             MainNavTab.EXPLORE -> ExploreLeaderboardScreen(
               state = state,
               onSelectTab = viewModel::selectLeaderboardTab,
               onSelectPeriod = viewModel::selectLeaderboardPeriod,
               onToggleFollow = viewModel::toggleFollowUser,
+              onChatWithUser = viewModel::openDirectChat,
               onJoinRoom = viewModel::requestJoinRoom,
+            )
+            MainNavTab.CHAT -> FriendsChatScreen(
+              state = state,
+              onOpenChat = viewModel::openDirectChat,
+              onCloseChat = viewModel::closeDirectChat,
+              onSendMessage = viewModel::sendDirectMessage,
             )
             MainNavTab.PROFILE -> ProfileScreen(
               state = state,
@@ -386,6 +405,14 @@ fun OyeVibeAppContent(
           onSendGift = viewModel::sendGift,
           onOpenBuyCoins = viewModel::openBuyCoinsSheet,
           onDismissCelebration = viewModel::dismissCelebration,
+          onOpenWatchParty = viewModel::openWatchPartySheet,
+          onCloseWatchPartySheet = viewModel::closeWatchPartySheet,
+          onStartWatchParty = viewModel::startWatchParty,
+          onStopWatchParty = viewModel::stopWatchParty,
+          onOpenGamesHub = { viewModel.openGamesHub() },
+          onOpenDirectChat = viewModel::openDirectChat,
+          onMicPermissionResult = viewModel::onMicPermissionResult,
+          onToggleSpeakerphone = viewModel::toggleSpeakerphone,
         )
       }
     }
@@ -425,6 +452,21 @@ fun OyeVibeAppContent(
         onSaveDepositConfig = viewModel::saveDepositConfig,
         onReviewDeposit = viewModel::reviewDepositRequest,
         onDismiss = viewModel::closeAdminDeskSheet,
+      )
+    }
+
+    // 6 Mini-Games Arcade (Greedy Lion, Teen Patti, Teen Patti Pro, Fishing Hunt, Rocket, Chicken Run)
+    if (state.showGamesHub) {
+      GamesArcadeDialog(
+        activeGame = state.activeMiniGame,
+        gameChips = state.gameChips,
+        coinsBalance = state.currentUser.coinsBalance,
+        onSelectGame = viewModel::selectMiniGame,
+        onDeltaChips = viewModel::adjustGameChips,
+        onRefillFreeChips = viewModel::refillFreeGameChips,
+        onBuyChipsWithCoins = { viewModel.buyGameChipsWithCoins() },
+        onMessage = viewModel::showToast,
+        onDismiss = viewModel::closeGamesHub,
       )
     }
   }
@@ -484,28 +526,37 @@ private fun OyeVibeBottomNavBar(
           Brush.horizontalGradient(listOf(NeonPurple, ElectricPink, CyberCyan))
         )
         .clickable(onClick = onCreateRoomClick)
-        .padding(horizontal = 20.dp)
+        .padding(horizontal = 14.dp)
         .testTag("nav_create_room"),
       contentAlignment = Alignment.Center,
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
       ) {
         Icon(
           imageVector = Icons.Filled.Add,
           contentDescription = "Create Room",
           tint = Color.White,
-          modifier = Modifier.size(22.dp),
+          modifier = Modifier.size(20.dp),
         )
         Text(
           text = "Go Live",
-          style = MaterialTheme.typography.labelLarge,
+          style = MaterialTheme.typography.labelMedium,
           color = Color.White,
           fontWeight = FontWeight.Bold,
         )
       }
     }
+
+    BottomNavTabItem(
+      label = "Friends",
+      selected = selectedTab == MainNavTab.CHAT,
+      selectedIcon = Icons.Filled.Chat,
+      unselectedIcon = Icons.Outlined.Chat,
+      testTag = "nav_chat",
+      onClick = { onSelectTab(MainNavTab.CHAT) },
+    )
 
     BottomNavTabItem(
       label = "Profile",

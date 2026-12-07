@@ -76,6 +76,8 @@ fun HomeScreen(
   onJoinRoom: (VoiceRoom) -> Unit,
   onOpenWallet: () -> Unit,
   onOpenCreateRoom: () -> Unit,
+  onOpenGamesHub: () -> Unit,
+  onOpenFriendsChat: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val rooms = state.filteredRooms
@@ -105,6 +107,77 @@ fun HomeScreen(
         selectedCategory = state.selectedCategory,
         onSelectCategory = onSelectCategory,
       )
+    }
+
+    item {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+              Brush.horizontalGradient(
+                listOf(GoldCoin.copy(alpha = 0.22f), ElectricPink.copy(alpha = 0.22f))
+              )
+            )
+            .border(1.dp, GoldCoin.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpenGamesHub)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("home_arcade_games_btn"),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = "🎮 6 Games Arcade",
+              style = MaterialTheme.typography.labelLarge,
+              color = GoldCoin,
+              fontWeight = FontWeight.ExtraBold,
+            )
+            Text(
+              text = "Greedy Lion, Teen Patti, Rocket...",
+              style = MaterialTheme.typography.labelSmall,
+              color = TextSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        Box(
+          modifier = Modifier
+            .weight(0.92f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+              Brush.horizontalGradient(
+                listOf(CyberCyan.copy(alpha = 0.20f), NeonPurple.copy(alpha = 0.22f))
+              )
+            )
+            .border(1.dp, CyberCyan.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpenFriendsChat)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("home_friends_chat_btn"),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = "💬 Friends Chat",
+              style = MaterialTheme.typography.labelLarge,
+              color = CyberCyan,
+              fontWeight = FontWeight.ExtraBold,
+            )
+            Text(
+              text = "1-on-1 messages",
+              style = MaterialTheme.typography.labelSmall,
+              color = TextSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
     }
 
     if (spotlightRoom != null && state.searchQuery.isBlank() && state.selectedCategory == RoomCategory.TRENDING) {

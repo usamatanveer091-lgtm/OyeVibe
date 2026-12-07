@@ -93,6 +93,11 @@ service cloud.firestore {
              data.listenerCount is int && data.listenerCount >= 0 &&
              data.seats is list && data.seats.size() == 9 && (data.seats.size() == 0 || data.seats[0] is map) &&
              data.audience is list && data.audience.size() <= 30 && (data.audience.size() == 0 || data.audience[0] is map) &&
+             (!('watchPlatform' in data) || (data.watchPlatform is string && data.watchPlatform in ['NONE', 'YOUTUBE', 'TIKTOK'])) &&
+             (!('watchUrl' in data) || (data.watchUrl is string && data.watchUrl.size() <= 300)) &&
+             (!('watchTitle' in data) || (data.watchTitle is string && data.watchTitle.size() <= 100)) &&
+             (!('watchStartedBy' in data) || (data.watchStartedBy is string && data.watchStartedBy.size() <= 40)) &&
+             (!('watchUpdatedAtMs' in data) || data.watchUpdatedAtMs is int) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -134,6 +139,60 @@ service cloud.firestore {
              (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 120)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDirectChat(data) {
+      return data.participants is list && data.participants.size() == 2 &&
+             data.participants[0] is string && data.participants[0].size() >= 1 && data.participants[0].size() <= 128 &&
+             data.participants[1] is string && data.participants[1].size() >= 1 && data.participants[1].size() <= 128 &&
+             data.participants[0] != data.participants[1] &&
+             data.user1Id is string && data.user1Id == data.participants[0] &&
+             data.user1Name is string && data.user1Name.size() >= 1 && data.user1Name.size() <= 30 &&
+             data.user1Emoji is string && data.user1Emoji.size() >= 1 && data.user1Emoji.size() <= 12 &&
+             data.user2Id is string && data.user2Id == data.participants[1] &&
+             data.user2Name is string && data.user2Name.size() >= 1 && data.user2Name.size() <= 30 &&
+             data.user2Emoji is string && data.user2Emoji.size() >= 1 && data.user2Emoji.size() <= 12 &&
+             data.lastMessage is string && data.lastMessage.size() <= 240 &&
+             data.lastSenderId is string && data.lastSenderId in data.participants &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDirectMessage(data) {
+      return data.chatId is string && data.chatId.size() >= 3 && data.chatId.size() <= 260 &&
+             data.participants is list && data.participants.size() == 2 &&
+             data.participants[0] is string && data.participants[1] is string &&
+             data.senderId is string && data.senderId in data.participants &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 30 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidVoicePeer(data) {
+      return data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 128 &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.roomActive is bool &&
+             data.muted is bool &&
+             data.joinedAtMs is int && data.joinedAtMs > 0 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVoiceSignal(data) {
+      return data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 128 &&
+             data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128 &&
+             data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128 &&
+             data.fromUid != data.toUid &&
+             data.type is string && data.type in ['OFFER', 'ANSWER', 'ICE', 'RENEGOTIATE'] &&
+             data.sessionTag is string && data.sessionTag.size() >= 1 && data.sessionTag.size() <= 64 &&
+             (!('sdp' in data) || (data.sdp is string && data.sdp.size() <= 35000)) &&
+             (!('candidate' in data) || (data.candidate is string && data.candidate.size() <= 2048)) &&
+             (!('sdpMid' in data) || (data.sdpMid is string && data.sdpMid.size() <= 64)) &&
+             (!('sdpMLineIndex' in data) || (data.sdpMLineIndex is int && data.sdpMLineIndex >= -1 && data.sdpMLineIndex <= 64)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     // 1. User Account & Wallet (Owner-Isolated; coinsBalance can only be credited by Admin)
@@ -272,7 +331,9 @@ service cloud.firestore {
                          'hostId', 'hostName', 'hostHandle', 'hostEmoji', 'hostLevel',
                          'hostGradientStartHex', 'hostGradientEndHex', 'roomCode', 'title',
                          'category', 'tag', 'wallpaperId', 'announcement', 'privateRoom', 'passcode',
-                         'active', 'listenerCount', 'seats', 'audience', 'createdAt', 'updatedAt'
+                         'active', 'listenerCount', 'seats', 'audience',
+                         'watchPlatform', 'watchUrl', 'watchTitle', 'watchStartedBy', 'watchUpdatedAtMs',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidRoom(incoming());
 
@@ -286,13 +347,17 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'title', 'category', 'tag', 'wallpaperId', 'announcement',
                              'privateRoom', 'passcode', 'active', 'listenerCount',
-                             'seats', 'audience', 'updatedAt'
+                             'seats', 'audience',
+                             'watchPlatform', 'watchUrl', 'watchTitle', 'watchStartedBy', 'watchUpdatedAtMs',
+                             'updatedAt'
                            ])
                          ) ||
                          (existing().active == true &&
                            incoming().active == true &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'listenerCount', 'seats', 'audience', 'updatedAt'
+                             'listenerCount', 'seats', 'audience',
+                             'watchPlatform', 'watchUrl', 'watchTitle', 'watchStartedBy', 'watchUpdatedAtMs',
+                             'updatedAt'
                            ])
                          )
                        );
@@ -322,6 +387,70 @@ service cloud.firestore {
                            exists(/databases/$(database)/documents/rooms/$(roomId)) ||
                            existsAfter(/databases/$(database)/documents/rooms/$(roomId))
                          );
+      }
+
+      match /voice_peers/{peerId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(peerId);
+        allow list: if isSignedIn() && isValidId(roomId) && resource.data.roomActive == true;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(peerId) &&
+                         peerId == request.auth.uid &&
+                         incoming().roomId == roomId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().roomActive == true &&
+                         incoming().keys().hasAll([
+                           'roomId', 'userId', 'roomActive', 'muted', 'joinedAtMs', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'roomId', 'userId', 'roomActive', 'muted', 'joinedAtMs', 'updatedAt'
+                         ]) &&
+                         isValidVoicePeer(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(peerId) &&
+                         peerId == request.auth.uid &&
+                         incoming().roomId == existing().roomId &&
+                         incoming().userId == existing().userId &&
+                         incoming().joinedAtMs == existing().joinedAtMs &&
+                         isValidVoicePeer(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'roomActive', 'muted', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(peerId) &&
+                         peerId == request.auth.uid;
+      }
+
+      match /voice_signals/{signalId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(signalId) && (
+          resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid
+        );
+        allow list: if isSignedIn() && isValidId(roomId) && (
+          resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid
+        );
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(signalId) &&
+                         incoming().roomId == roomId &&
+                         incoming().fromUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'roomId', 'fromUid', 'toUid', 'type', 'sessionTag', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'roomId', 'fromUid', 'toUid', 'type', 'sessionTag',
+                           'sdp', 'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'
+                         ]) &&
+                         isValidVoiceSignal(incoming());
+
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(signalId) && (
+          resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid
+        );
       }
     }
 
@@ -387,6 +516,65 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'status', 'adminNote', 'updatedAt'
                        ]);
+    }
+
+    // 6. Friends 1-on-1 Direct Chats (Strictly Participant-Isolated)
+    match /chats/{chatId} {
+      allow get: if isSignedIn() && isValidChatId(chatId) && (
+        resource == null || request.auth.uid in resource.data.participants
+      );
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
+
+      allow create: if isSignedIn() &&
+                       isValidChatId(chatId) &&
+                       request.auth.uid in incoming().participants &&
+                       incoming().lastSenderId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'participants', 'user1Id', 'user1Name', 'user1Emoji',
+                         'user2Id', 'user2Name', 'user2Emoji',
+                         'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'participants', 'user1Id', 'user1Name', 'user1Emoji',
+                         'user2Id', 'user2Name', 'user2Emoji',
+                         'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDirectChat(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidChatId(chatId) &&
+                       request.auth.uid in existing().participants &&
+                       incoming().participants == existing().participants &&
+                       incoming().user1Id == existing().user1Id &&
+                       incoming().user2Id == existing().user2Id &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().lastSenderId == request.auth.uid &&
+                       isValidDirectChat(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'lastMessage', 'lastSenderId', 'user1Name', 'user1Emoji',
+                         'user2Name', 'user2Emoji', 'updatedAt'
+                       ]);
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidChatId(chatId) && isValidId(messageId) &&
+                      request.auth.uid in resource.data.participants;
+        allow list: if isSignedIn() && isValidChatId(chatId) &&
+                       request.auth.uid in resource.data.participants;
+
+        allow create: if isSignedIn() &&
+                         isValidChatId(chatId) &&
+                         isValidId(messageId) &&
+                         incoming().chatId == chatId &&
+                         request.auth.uid in incoming().participants &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'chatId', 'participants', 'senderId', 'senderName', 'text', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'chatId', 'participants', 'senderId', 'senderName', 'text', 'createdAt'
+                         ]) &&
+                         isValidDirectMessage(incoming());
+      }
     }
   }
 }

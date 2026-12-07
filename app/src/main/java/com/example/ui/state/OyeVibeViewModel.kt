@@ -12,10 +12,15 @@ import com.example.data.model.ActiveGiftCelebration
 import com.example.data.model.CoinPackage
 import com.example.data.model.DepositPaymentConfig
 import com.example.data.model.DepositRequest
+import com.example.data.model.DirectChatThread
+import com.example.data.model.DirectMessage
 import com.example.data.model.FloatingReaction
+import com.example.data.model.GiftTier
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.LeaderboardPeriod
 import com.example.data.model.LeaderboardTab
+import com.example.data.model.MessageType
+import com.example.data.model.MiniGameType
 import com.example.data.model.PaymentMethod
 import com.example.data.model.RoomCategory
 import com.example.data.model.RoomMessage
@@ -23,6 +28,7 @@ import com.example.data.model.RoomWallpaper
 import com.example.data.model.UserProfile
 import com.example.data.model.VirtualGift
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WatchPlatform
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,6 +44,7 @@ import kotlin.random.Random
 enum class MainNavTab {
   HOME,
   EXPLORE,
+  CHAT,
   PROFILE,
 }
 
@@ -92,6 +99,19 @@ data class OyeVibeUiState(
   val isSubmittingDeposit: Boolean = false,
   val isSavingDepositConfig: Boolean = false,
   val reviewingDepositId: String? = null,
+  val showWatchPartySheet: Boolean = false,
+  val directChats: List<DirectChatThread> = emptyList(),
+  val activeChatFriend: UserProfile? = null,
+  val activeDirectMessages: List<DirectMessage> = emptyList(),
+  val isSendingDirectMessage: Boolean = false,
+  val showGamesHub: Boolean = false,
+  val activeMiniGame: MiniGameType? = null,
+  val gameChips: Int = 10_000,
+  val voiceConnectedPeers: Int = 0,
+  val isSpeakerphoneOn: Boolean = true,
+  val hasMicPermission: Boolean = false,
+  val voiceStatusMessage: String = "Voice Ready",
+  val localAudioLevel: Float = 0f,
 ) {
 
   val activeRoom: VoiceRoom?
@@ -139,11 +159,43 @@ class OyeVibeViewModel(
   val uiState: StateFlow<OyeVibeUiState> = _uiState.asStateFlow()
 
   private var messagesListenerJob: Job? = null
+  private var directMessagesListenerJob: Job? = null
   private var celebrationJob: Job? = null
   private var listenersStarted = false
+  private var syncedGiftHistoryRoomId: String? = null
+  private val seenGiftMessageIds = mutableSetOf<String>()
 
   init {
     observeAccount()
+    observeAudioEngineState()
+  }
+
+  private fun observeAudioEngineState() {
+    viewModelScope.launch {
+      audioEngine.connectedPeerCount.collect { count ->
+        _uiState.update { it.copy(voiceConnectedPeers = count) }
+      }
+    }
+    viewModelScope.launch {
+      audioEngine.isSpeakerphoneOn.collect { on ->
+        _uiState.update { it.copy(isSpeakerphoneOn = on) }
+      }
+    }
+    viewModelScope.launch {
+      audioEngine.hasMicPermission.collect { granted ->
+        _uiState.update { it.copy(hasMicPermission = granted) }
+      }
+    }
+    viewModelScope.launch {
+      audioEngine.voiceStatusMessage.collect { msg ->
+        _uiState.update { it.copy(voiceStatusMessage = msg) }
+      }
+    }
+    viewModelScope.launch {
+      audioEngine.localAudioLevel.collect { lvl ->
+        _uiState.update { it.copy(localAudioLevel = lvl) }
+      }
+    }
   }
 
   private fun observeAccount() {
@@ -175,12 +227,28 @@ class OyeVibeViewModel(
           showToast(unwrapFirestoreMessage(error, "Unable to sync live rooms"))
         }
         .collect { rooms ->
+          val prevState = _uiState.value
+          val activeRoomId = prevState.activeRoomId
+          val matchedRoom = if (activeRoomId != null) rooms.firstOrNull { it.id == activeRoomId } else null
+          if (activeRoomId != null && matchedRoom == null) {
+            viewModelScope.launch { audioEngine.leaveChannel() }
+          } else if (matchedRoom != null) {
+            val mySeat = matchedRoom.seats.firstOrNull { it.occupant?.id == currentUserId }
+            val wasSeated = prevState.currentUserSeatNumber != null
+            if (wasSeated && mySeat == null) {
+              viewModelScope.launch { audioEngine.switchSeat(null) }
+            } else if (mySeat != null && mySeat.isMuted && !prevState.localMicMuted) {
+              viewModelScope.launch { audioEngine.setLocalMicMuted(true) }
+            }
+          }
           _uiState.update { state ->
             val stillExists = state.activeRoomId == null || rooms.any { it.id == state.activeRoomId }
+            val updatedMySeat = matchedRoom?.seats?.firstOrNull { it.occupant?.id == currentUserId }
             state.copy(
               rooms = rooms,
               activeRoomId = if (stillExists) state.activeRoomId else null,
               isRoomMinimized = if (stillExists) state.isRoomMinimized else false,
+              localMicMuted = if (!stillExists || updatedMySeat == null) true else if (updatedMySeat.isMuted) true else state.localMicMuted,
             )
           }
         }
@@ -247,6 +315,16 @@ class OyeVibeViewModel(
             _uiState.update { it.copy(adminDepositRequests = allRequests) }
           }
       }
+    }
+
+    viewModelScope.launch {
+      repository.observeMyDirectChats(currentUserId)
+        .catch { error ->
+          if (error is CancellationException) throw error
+        }
+        .collect { threads ->
+          _uiState.update { it.copy(directChats = threads) }
+        }
     }
   }
 
@@ -326,25 +404,27 @@ class OyeVibeViewModel(
   private fun enterRoom(room: VoiceRoom) {
     val me = _uiState.value.currentUser
     val previousRoom = _uiState.value.activeRoom
+    val existingSeat = room.seats.firstOrNull { it.occupant?.id == me.id }?.seatNumber
 
     viewModelScope.launch {
       if (previousRoom != null && previousRoom.id != room.id) {
         repository.leaveRoom(previousRoom, me.id)
       }
-      audioEngine.joinChannel(room.id, seatIndex = null)
+      audioEngine.joinChannel(room.id, seatIndex = existingSeat)
       val enterResult = repository.enterRoom(room, me)
       if (enterResult.isFailure) {
+        audioEngine.leaveChannel()
         showToast(enterResult.exceptionOrNull()?.localizedMessage ?: "Failed to join room")
         return@launch
       }
 
-      val seated = room.seats.any { it.occupant?.id == me.id }
+      val seated = existingSeat != null
       _uiState.update {
         it.copy(
           activeRoomId = room.id,
           activeRoomMessages = emptyList(),
           isRoomMinimized = false,
-          localMicMuted = !seated,
+          localMicMuted = !seated || !_uiState.value.hasMicPermission,
           floatingReactions = emptyList(),
         )
       }
@@ -354,12 +434,52 @@ class OyeVibeViewModel(
 
   private fun observeMessagesForRoom(roomId: String) {
     messagesListenerJob?.cancel()
+    syncedGiftHistoryRoomId = null
+    seenGiftMessageIds.clear()
     messagesListenerJob = viewModelScope.launch {
       repository.observeRoomMessages(roomId, currentUserId)
         .catch { error ->
           if (error is CancellationException) throw error
         }
         .collect { messages ->
+          val activeMatch = _uiState.value.activeRoomId == roomId
+          if (!activeMatch) return@collect
+
+          if (syncedGiftHistoryRoomId != roomId) {
+            syncedGiftHistoryRoomId = roomId
+            messages.filter { it.type == MessageType.GIFT }
+              .forEach { seenGiftMessageIds.add(it.id) }
+          } else {
+            val newGifts = messages.filter {
+              it.type == MessageType.GIFT && seenGiftMessageIds.add(it.id)
+            }
+            val latestGiftMsg = newGifts.lastOrNull()
+            if (latestGiftMsg != null) {
+              val matchedGift = _uiState.value.giftCatalog.firstOrNull {
+                it.name.equals(latestGiftMsg.giftName, ignoreCase = true)
+              } ?: _uiState.value.giftCatalog.firstOrNull {
+                it.emoji == latestGiftMsg.giftEmoji
+              } ?: VirtualGift(
+                id = "remote_${latestGiftMsg.id}",
+                name = latestGiftMsg.giftName ?: "VIP Gift",
+                emoji = latestGiftMsg.giftEmoji ?: "🎁",
+                costCoins = 1000,
+                tier = GiftTier.LEGENDARY,
+                accentColorHex = 0xFFFBBF24,
+                tagline = "Live stage spotlight!",
+              )
+              val recipientName = latestGiftMsg.text
+                .substringAfter(" to ", "")
+                .trim()
+                .ifEmpty { _uiState.value.activeRoom?.host?.name ?: "Stage" }
+              launchGiftCelebration(
+                gift = matchedGift,
+                senderName = latestGiftMsg.senderName,
+                recipientName = recipientName,
+              )
+            }
+          }
+
           _uiState.update { state ->
             if (state.activeRoomId == roomId) {
               state.copy(activeRoomMessages = messages)
@@ -383,6 +503,8 @@ class OyeVibeViewModel(
     val room = _uiState.value.activeRoom ?: return
     val me = _uiState.value.currentUser
     messagesListenerJob?.cancel()
+    syncedGiftHistoryRoomId = null
+    seenGiftMessageIds.clear()
     viewModelScope.launch {
       audioEngine.leaveChannel()
       repository.leaveRoom(room, me.id)
@@ -440,12 +562,46 @@ class OyeVibeViewModel(
     }
   }
 
+  fun onMicPermissionResult(granted: Boolean) {
+    audioEngine.onMicPermissionResult(granted)
+    if (!granted) {
+      showToast("Mic permission allow karein taake room mein aap ki awaz jaye")
+      return
+    }
+    val state = _uiState.value
+    val room = state.activeRoom ?: return
+    val mySeat = state.currentUserSeatNumber ?: return
+    viewModelScope.launch {
+      audioEngine.setLocalMicMuted(false)
+      val updatedSeats = room.seats.map { seat ->
+        if (seat.seatNumber == mySeat) {
+          seat.copy(isMuted = false, isSpeaking = true, audioLevel = 0.75f)
+        } else seat
+      }
+      _uiState.update { it.copy(localMicMuted = false) }
+      repository.updateRoomSeatsAndAudience(
+        roomId = room.id,
+        seats = updatedSeats,
+        audience = room.audience,
+        listenerCount = room.listenerCount,
+      )
+    }
+  }
+
+  fun toggleSpeakerphone() {
+    audioEngine.toggleSpeakerphone()
+  }
+
   fun toggleLocalMic() {
     val state = _uiState.value
     val room = state.activeRoom ?: return
     val mySeat = state.currentUserSeatNumber
     if (mySeat == null) {
       showToast("Tap an empty seat to take the mic first!")
+      return
+    }
+    if (!state.hasMicPermission) {
+      showToast("Please allow microphone permission to speak")
       return
     }
     val nextMuted = !state.localMicMuted
@@ -670,35 +826,54 @@ class OyeVibeViewModel(
       .firstOrNull { it.id == state.giftTargetUserId }
       ?: room.host
 
+    val msgId = "gift_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+    seenGiftMessageIds.add(msgId)
+
     viewModelScope.launch {
-      val result = repository.sendGift(room.id, me, recipient, gift)
+      val result = repository.sendGift(room.id, me, recipient, gift, msgId = msgId)
       if (result.isFailure) {
+        seenGiftMessageIds.remove(msgId)
         showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to send gift")
         return@launch
       }
 
-      val celebration = ActiveGiftCelebration(
-        id = "cel_${UUID.randomUUID()}",
+      _uiState.update { it.copy(showGiftDrawer = false) }
+      launchGiftCelebration(
         gift = gift,
         senderName = me.name,
         recipientName = recipient.name,
       )
-      _uiState.update {
-        it.copy(
-          showGiftDrawer = false,
-          activeGiftCelebration = celebration,
-        )
-      }
-      repeat(3) { sendReaction(gift.emoji) }
+    }
+  }
 
-      celebrationJob?.cancel()
-      celebrationJob = viewModelScope.launch {
-        delay(3100L)
-        _uiState.update { s ->
-          if (s.activeGiftCelebration?.id == celebration.id) {
-            s.copy(activeGiftCelebration = null)
-          } else s
-        }
+  private fun launchGiftCelebration(
+    gift: VirtualGift,
+    senderName: String,
+    recipientName: String,
+  ) {
+    val celebration = ActiveGiftCelebration(
+      id = "cel_${UUID.randomUUID()}",
+      gift = gift,
+      senderName = senderName,
+      recipientName = recipientName,
+    )
+    _uiState.update { it.copy(activeGiftCelebration = celebration) }
+
+    val burstCount = if (gift.tier == GiftTier.MYTHIC || gift.isLionGift) 6 else 4
+    repeat(burstCount) { sendReaction(gift.emoji) }
+
+    val durationMs = when {
+      gift.tier == GiftTier.MYTHIC || gift.isLionGift -> 4600L
+      gift.tier == GiftTier.LEGENDARY -> 3800L
+      else -> 3100L
+    }
+    celebrationJob?.cancel()
+    celebrationJob = viewModelScope.launch {
+      delay(durationMs)
+      _uiState.update { s ->
+        if (s.activeGiftCelebration?.id == celebration.id) {
+          s.copy(activeGiftCelebration = null)
+        } else s
       }
     }
   }
@@ -852,11 +1027,179 @@ class OyeVibeViewModel(
     }
   }
 
+  // --- Watch Party (YouTube & TikTok live together in room) ---
+
+  fun openWatchPartySheet() {
+    _uiState.update { it.copy(showWatchPartySheet = true) }
+  }
+
+  fun closeWatchPartySheet() {
+    _uiState.update { it.copy(showWatchPartySheet = false) }
+  }
+
+  fun startWatchParty(platform: WatchPlatform, rawUrl: String, title: String) {
+    val room = _uiState.value.activeRoom ?: return
+    val me = _uiState.value.currentUser
+    val cleanUrl = rawUrl.trim()
+    if (cleanUrl.isBlank()) {
+      showToast("Please enter or choose a ${platform.label} link")
+      return
+    }
+    viewModelScope.launch {
+      val result = repository.updateRoomWatchParty(
+        roomId = room.id,
+        platform = platform,
+        url = cleanUrl,
+        title = title.ifBlank { "${platform.label} Watch Party" },
+        user = me,
+      )
+      if (result.isSuccess) {
+        _uiState.update { it.copy(showWatchPartySheet = false) }
+        showToast("${platform.badgeEmoji} Playing ${platform.label} for everyone in the room!")
+      } else {
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to start Watch Party")
+      }
+    }
+  }
+
+  fun stopWatchParty() {
+    val room = _uiState.value.activeRoom ?: return
+    val me = _uiState.value.currentUser
+    viewModelScope.launch {
+      val result = repository.updateRoomWatchParty(
+        roomId = room.id,
+        platform = WatchPlatform.NONE,
+        url = "",
+        title = "",
+        user = me,
+      )
+      if (result.isFailure) {
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to stop Watch Party")
+      }
+    }
+  }
+
+  // --- Friends 1-on-1 Direct Chat ---
+
+  fun openDirectChat(friend: UserProfile) {
+    if (friend.id.isBlank() || friend.id == currentUserId) {
+      showToast("Pick a friend from Explore or Room to message!")
+      return
+    }
+    val chatId = repository.deterministicChatId(currentUserId, friend.id)
+    directMessagesListenerJob?.cancel()
+    _uiState.update {
+      it.copy(
+        selectedTab = MainNavTab.CHAT,
+        isRoomMinimized = if (it.activeRoomId != null) true else it.isRoomMinimized,
+        activeChatFriend = friend,
+        activeDirectMessages = emptyList(),
+      )
+    }
+    directMessagesListenerJob = viewModelScope.launch {
+      repository.observeDirectMessages(chatId, currentUserId)
+        .catch { error ->
+          if (error is CancellationException) throw error
+          showToast(unwrapFirestoreMessage(error, "Unable to load messages"))
+        }
+        .collect { msgs ->
+          _uiState.update { state ->
+            if (state.activeChatFriend?.id == friend.id) {
+              state.copy(activeDirectMessages = msgs)
+            } else state
+          }
+        }
+    }
+  }
+
+  fun closeDirectChat() {
+    directMessagesListenerJob?.cancel()
+    _uiState.update { it.copy(activeChatFriend = null, activeDirectMessages = emptyList()) }
+  }
+
+  fun sendDirectMessage(text: String) {
+    val friend = _uiState.value.activeChatFriend ?: return
+    val me = _uiState.value.currentUser
+    if (text.isBlank()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSendingDirectMessage = true) }
+      val result = repository.sendDirectMessage(
+        sender = me,
+        friendId = friend.id,
+        friendName = friend.name,
+        friendEmoji = friend.avatarEmoji,
+        text = text,
+      )
+      _uiState.update { it.copy(isSendingDirectMessage = false) }
+      if (result.isFailure) {
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to send message")
+      }
+    }
+  }
+
+  // --- 6 Mini-Games Arcade (Greedy Lion, Teen Patti, Teen Patti Pro, Fishing Hunt, Rocket, Chicken Run) ---
+
+  fun openGamesHub(initialGame: MiniGameType? = null) {
+    _uiState.update {
+      it.copy(
+        showGamesHub = true,
+        activeMiniGame = initialGame,
+      )
+    }
+  }
+
+  fun closeGamesHub() {
+    _uiState.update { it.copy(showGamesHub = false, activeMiniGame = null) }
+  }
+
+  fun selectMiniGame(game: MiniGameType?) {
+    _uiState.update { it.copy(activeMiniGame = game) }
+  }
+
+  fun adjustGameChips(delta: Int) {
+    _uiState.update { state ->
+      state.copy(gameChips = (state.gameChips + delta).coerceAtLeast(0))
+    }
+  }
+
+  fun refillFreeGameChips() {
+    _uiState.update { state ->
+      if (state.gameChips < 1000) {
+        state.copy(gameChips = state.gameChips + 10_000)
+      } else {
+        state.copy(gameChips = state.gameChips + 5_000)
+      }
+    }
+    showToast("🪙 Free Arcade Fun Chips added!")
+  }
+
+  fun buyGameChipsWithCoins(coinsCost: Int = 100, chipsAmount: Int = 5_000) {
+    val me = _uiState.value.currentUser
+    if (me.coinsBalance < coinsCost) {
+      showToast("Need $coinsCost Coins! Buy Coins via JazzCash / EasyPaisa first.")
+      return
+    }
+    viewModelScope.launch {
+      val result = repository.spendCoinsForArcadeChips(coinsCost)
+      if (result.isSuccess) {
+        _uiState.update { it.copy(gameChips = it.gameChips + chipsAmount) }
+        showToast("Converted $coinsCost Coins ➜ +$chipsAmount Arcade Chips!")
+      } else {
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to convert coins")
+      }
+    }
+  }
+
   fun showToast(message: String) {
     _uiState.update { it.copy(toastMessage = message) }
   }
 
   fun clearToast() {
     _uiState.update { it.copy(toastMessage = null) }
+  }
+
+  override fun onCleared() {
+    audioEngine.release()
+    super.onCleared()
   }
 }

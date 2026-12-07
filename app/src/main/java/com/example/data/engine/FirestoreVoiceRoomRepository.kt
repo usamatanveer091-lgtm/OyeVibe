@@ -9,6 +9,8 @@ import com.example.data.model.DepositCurrency
 import com.example.data.model.DepositPaymentConfig
 import com.example.data.model.DepositRequest
 import com.example.data.model.DepositStatus
+import com.example.data.model.DirectChatThread
+import com.example.data.model.DirectMessage
 import com.example.data.model.GiftTier
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.LeaderboardPeriod
@@ -23,6 +25,7 @@ import com.example.data.model.SpeakerSeat
 import com.example.data.model.UserProfile
 import com.example.data.model.VirtualGift
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WatchPlatform
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -840,6 +843,243 @@ class FirestoreVoiceRoomRepository(
     }
   }
 
+  suspend fun updateRoomWatchParty(
+    roomId: String,
+    platform: WatchPlatform,
+    url: String,
+    title: String,
+    user: UserProfile,
+  ): Result<Unit> {
+    val docPath = "rooms/$roomId"
+    return try {
+      val uid = requireUserId()
+      val cleanUrl = if (platform == WatchPlatform.NONE) "" else url.trim().take(300)
+      val cleanTitle = if (platform == WatchPlatform.NONE) "" else title.trim().take(100).ifEmpty { "${platform.label} Watch Party" }
+      val startedBy = if (platform == WatchPlatform.NONE) "" else user.name.take(40)
+      val batch = db.batch()
+      batch.update(
+        db.collection("rooms").document(roomId),
+        mapOf(
+          "watchPlatform" to platform.name,
+          "watchUrl" to cleanUrl,
+          "watchTitle" to cleanTitle,
+          "watchStartedBy" to startedBy,
+          "watchUpdatedAtMs" to System.currentTimeMillis(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+      val sysText = if (platform == WatchPlatform.NONE) {
+        "${user.name} ended Watch Party"
+      } else {
+        "${platform.badgeEmoji} ${user.name} started ${platform.label}: $cleanTitle"
+      }
+      batch.set(
+        db.collection("rooms").document(roomId).collection("messages").document(msgId),
+        mapOf(
+          "roomId" to roomId,
+          "roomActive" to true,
+          "senderId" to uid,
+          "senderName" to user.name.take(30),
+          "senderLevel" to user.level.toLong(),
+          "text" to sysText.take(240),
+          "type" to MessageType.SYSTEM.name,
+          "createdAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      batch.commit().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  fun deterministicChatId(uidA: String, uidB: String): String {
+    return listOf(uidA, uidB).sorted().joinToString("_")
+  }
+
+  fun observeMyDirectChats(userId: String): Flow<List<DirectChatThread>> = flow {
+    if (userId.isBlank()) {
+      emit(emptyList())
+      return@flow
+    }
+    val path = "chats"
+    emitAll(
+      db.collection(path)
+        .whereArrayContains("participants", userId)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { doc ->
+            val data = doc.data ?: return@mapNotNull null
+            val u1 = data["user1Id"] as? String ?: return@mapNotNull null
+            val u1Name = data["user1Name"] as? String ?: "Friend"
+            val u1Emoji = data["user1Emoji"] as? String ?: "😎"
+            val u2 = data["user2Id"] as? String ?: return@mapNotNull null
+            val u2Name = data["user2Name"] as? String ?: "Friend"
+            val u2Emoji = data["user2Emoji"] as? String ?: "😎"
+            val isMeUser1 = u1 == userId
+            val ts = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+              ?: Timestamp.now()
+            DirectChatThread(
+              chatId = doc.id,
+              friendId = if (isMeUser1) u2 else u1,
+              friendName = if (isMeUser1) u2Name else u1Name,
+              friendEmoji = if (isMeUser1) u2Emoji else u1Emoji,
+              lastMessage = data["lastMessage"] as? String ?: "",
+              lastSenderId = data["lastSenderId"] as? String ?: "",
+              updatedAtMs = ts.toDate().time,
+            )
+          }.sortedByDescending { it.updatedAtMs }
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        }
+    )
+  }
+
+  fun observeDirectMessages(chatId: String, currentUserId: String): Flow<List<DirectMessage>> = flow {
+    if (chatId.isBlank() || currentUserId.isBlank()) {
+      emit(emptyList())
+      return@flow
+    }
+    val path = "chats/$chatId/messages"
+    emitAll(
+      db.collection("chats").document(chatId).collection("messages")
+        .whereArrayContains("participants", currentUserId)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.documents.map { doc ->
+            val ts = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+              ?: Timestamp.now()
+            DirectMessage(
+              id = doc.id,
+              chatId = chatId,
+              senderId = doc.getString("senderId") ?: "",
+              senderName = doc.getString("senderName") ?: "User",
+              text = doc.getString("text") ?: "",
+              timestampMs = ts.toDate().time,
+            )
+          }.sortedBy { it.timestampMs }
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        }
+    )
+  }
+
+  suspend fun sendDirectMessage(
+    sender: UserProfile,
+    friendId: String,
+    friendName: String,
+    friendEmoji: String,
+    text: String,
+  ): Result<Unit> {
+    val clean = text.trim().take(500)
+    if (clean.isEmpty() || friendId.isBlank() || friendId == sender.id) {
+      return Result.success(Unit)
+    }
+    val chatId = deterministicChatId(sender.id, friendId)
+    val docPath = "chats/$chatId"
+    return try {
+      val uid = requireUserId()
+      check(uid == sender.id) { "Signed-in user mismatch" }
+      val participants = listOf(uid, friendId).sorted()
+      val isMeUser1 = participants[0] == uid
+      val chatRef = db.collection("chats").document(chatId)
+      val existingChat = chatRef.get().await()
+      val msgId = "dm_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+      val batch = db.batch()
+      val preview = clean.take(240)
+      if (!existingChat.exists()) {
+        batch.set(
+          chatRef,
+          mapOf(
+            "participants" to participants,
+            "user1Id" to participants[0],
+            "user1Name" to (if (isMeUser1) sender.name else friendName).take(30).ifEmpty { "Friend" },
+            "user1Emoji" to (if (isMeUser1) sender.avatarEmoji else friendEmoji).take(12).ifEmpty { "😎" },
+            "user2Id" to participants[1],
+            "user2Name" to (if (isMeUser1) friendName else sender.name).take(30).ifEmpty { "Friend" },
+            "user2Emoji" to (if (isMeUser1) friendEmoji else sender.avatarEmoji).take(12).ifEmpty { "😎" },
+            "lastMessage" to preview,
+            "lastSenderId" to uid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      } else {
+        batch.update(
+          chatRef,
+          mapOf(
+            "lastMessage" to preview,
+            "lastSenderId" to uid,
+            (if (isMeUser1) "user1Name" else "user2Name") to sender.name.take(30).ifEmpty { "Friend" },
+            (if (isMeUser1) "user1Emoji" else "user2Emoji") to sender.avatarEmoji.take(12).ifEmpty { "😎" },
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }
+      batch.set(
+        chatRef.collection("messages").document(msgId),
+        mapOf(
+          "chatId" to chatId,
+          "participants" to participants,
+          "senderId" to uid,
+          "senderName" to sender.name.take(30).ifEmpty { "Friend" },
+          "text" to clean,
+          "createdAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      batch.commit().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun spendCoinsForArcadeChips(coinsCost: Int): Result<Unit> {
+    if (coinsCost <= 0) return Result.success(Unit)
+    var docPath = "users/unauthenticated"
+    return try {
+      val uid = requireUserId()
+      docPath = "users/$uid"
+      db.collection("users").document(uid).update(
+        mapOf(
+          "coinsBalance" to FieldValue.increment(-coinsCost.toLong()),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      ).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
   suspend fun sendChatMessage(
     roomId: String,
     sender: UserProfile,
@@ -878,8 +1118,8 @@ class FirestoreVoiceRoomRepository(
     sender: UserProfile,
     recipient: UserProfile,
     gift: VirtualGift,
+    msgId: String = "gift_${UUID.randomUUID().toString().replace("-", "").take(14)}",
   ): Result<Unit> {
-    val msgId = "gift_${UUID.randomUUID().toString().replace("-", "").take(14)}"
     val docPath = "rooms/$roomId/messages/$msgId"
 
     return try {
@@ -920,10 +1160,10 @@ class FirestoreVoiceRoomRepository(
           "senderId" to uid,
           "senderName" to sender.name.take(30),
           "senderLevel" to sender.level.toLong(),
-          "text" to "sent ${gift.name} to ${recipient.name}",
+          "text" to "sent ${gift.name} to ${recipient.name}".take(240),
           "type" to MessageType.GIFT.name,
-          "giftEmoji" to gift.emoji,
-          "giftName" to gift.name,
+          "giftEmoji" to gift.emoji.take(12),
+          "giftName" to gift.name.take(40),
           "createdAt" to FieldValue.serverTimestamp(),
         ),
       )
@@ -991,11 +1231,37 @@ class FirestoreVoiceRoomRepository(
 
   fun getGiftCatalog(): List<VirtualGift> = listOf(
     VirtualGift("g_rose", "Neon Rose", "🌹", 10, GiftTier.COMMON, 0xFFEC4899, "Sweet opening vibe"),
-    VirtualGift("g_mic", "Golden Mic", "🎤", 50, GiftTier.COMMON, 0xFF06B6D4, "Boost the speaker"),
-    VirtualGift("g_heart", "Cyber Heart", "💖", 120, GiftTier.RARE, 0xFFF43F5E, "Pure room love"),
-    VirtualGift("g_car", "Sports Car", "🏎️", 500, GiftTier.RARE, 0xFF22D3EE, "Grand stage entrance!"),
-    VirtualGift("g_crown", "Royal Crown", "👑", 1000, GiftTier.LEGENDARY, 0xFFFBBF24, "Rule the room tonight"),
+    VirtualGift("g_mic", "Golden Mic", "🎤", 50, GiftTier.COMMON, 0xFF06B6D4, "Boost the stage speaker"),
+    VirtualGift("g_heart", "Cyber Heart", "💖", 120, GiftTier.RARE, 0xFFF43F5E, "Pure room love & sparks"),
+    VirtualGift("g_falcon", "Cyber Falcon", "🦅", 300, GiftTier.RARE, 0xFF38BDF8, "Supersonic wing strike!"),
+    VirtualGift("g_car", "Supercar VIP", "🏎️", 500, GiftTier.RARE, 0xFF22D3EE, "Grand turbo stage drift!"),
+    VirtualGift("g_crown", "Royal Crown", "👑", 1000, GiftTier.LEGENDARY, 0xFFFBBF24, "Crown the stage ruler!"),
+    VirtualGift(
+      id = "g_lion_gold",
+      name = "Golden Lion",
+      emoji = "🦁",
+      costCoins = 2000,
+      tier = GiftTier.LEGENDARY,
+      accentColorHex = 0xFFF59E0B,
+      tagline = "Roar of the Golden King!",
+      artworkRes = R.drawable.gift_golden_lion_1796651296619,
+      isLionGift = true,
+    ),
     VirtualGift("g_rocket", "Cosmic Jet", "🚀", 2500, GiftTier.LEGENDARY, 0xFFA855F7, "Supernova full-stage blast!"),
+    VirtualGift("g_dragon", "Neon Dragon", "🐉", 5000, GiftTier.LEGENDARY, 0xFF10B981, "Emerald Dragon breathes fire!"),
+    VirtualGift("g_yacht", "Luxury Yacht", "🛥️", 7500, GiftTier.MYTHIC, 0xFF06B6D4, "VIP ocean cruiser arrival!"),
+    VirtualGift(
+      id = "g_lion_emperor",
+      name = "Emperor Lion",
+      emoji = "🦁",
+      costCoins = 10000,
+      tier = GiftTier.MYTHIC,
+      accentColorHex = 0xFFD946EF,
+      tagline = "Supreme Cosmic Lion Entrance!",
+      artworkRes = R.drawable.gift_emperor_lion_1796651296638,
+      isLionGift = true,
+    ),
+    VirtualGift("g_palace", "Galaxy Palace", "🏰", 20000, GiftTier.MYTHIC, 0xFFFBBF24, "Royal Universe Takeover!"),
   )
 
   fun buildLeaderboard(
@@ -1122,6 +1388,9 @@ class FirestoreVoiceRoomRepository(
       )
     }
 
+    val rawWatchPlatform = data["watchPlatform"] as? String ?: "NONE"
+    val watchPlatform = enumValues<WatchPlatform>().firstOrNull { it.name == rawWatchPlatform } ?: WatchPlatform.NONE
+
     return VoiceRoom(
       id = doc.id,
       roomCode = data["roomCode"] as? String ?: "100000",
@@ -1137,6 +1406,11 @@ class FirestoreVoiceRoomRepository(
       audience = audience,
       messages = emptyList(),
       announcement = data["announcement"] as? String ?: "Welcome!",
+      watchPlatform = watchPlatform,
+      watchUrl = data["watchUrl"] as? String ?: "",
+      watchTitle = data["watchTitle"] as? String ?: "",
+      watchStartedBy = data["watchStartedBy"] as? String ?: "",
+      watchUpdatedAtMs = (data["watchUpdatedAtMs"] as? Number)?.toLong() ?: 0L,
     )
   }
 

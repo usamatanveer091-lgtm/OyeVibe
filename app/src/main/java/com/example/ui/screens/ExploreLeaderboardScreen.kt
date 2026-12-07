@@ -62,6 +62,7 @@ fun ExploreLeaderboardScreen(
   onSelectTab: (LeaderboardTab) -> Unit,
   onSelectPeriod: (LeaderboardPeriod) -> Unit,
   onToggleFollow: (UserProfile) -> Unit,
+  onChatWithUser: (UserProfile) -> Unit,
   onJoinRoom: (VoiceRoom) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -275,6 +276,7 @@ fun ExploreLeaderboardScreen(
           isSelf = entry.user.id == state.currentUser.id,
           isFollowed = isFollowed,
           onToggleFollow = { onToggleFollow(entry.user) },
+          onChat = { onChatWithUser(entry.user) },
         )
       }
     }
@@ -387,6 +389,7 @@ private fun LeaderboardRowCard(
   isSelf: Boolean,
   isFollowed: Boolean,
   onToggleFollow: () -> Unit,
+  onChat: () -> Unit,
 ) {
   GlassSurfaceBox(modifier = Modifier.fillMaxWidth()) {
     Row(
@@ -453,30 +456,49 @@ private fun LeaderboardRowCard(
           )
         }
       } else {
-        Box(
-          modifier = Modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(50))
-            .background(
-              if (isFollowed) Color.White.copy(alpha = 0.1f)
-              else NeonPurple.copy(alpha = 0.25f)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Box(
+            modifier = Modifier
+              .height(34.dp)
+              .clip(RoundedCornerShape(50))
+              .background(CyberCyan.copy(alpha = 0.18f))
+              .border(1.dp, CyberCyan.copy(alpha = 0.6f), RoundedCornerShape(50))
+              .clickable(onClick = onChat)
+              .padding(horizontal = 10.dp)
+              .testTag("chat_button_${entry.user.id}"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "💬",
+              fontSize = 14.sp,
             )
-            .border(
-              1.dp,
-              if (isFollowed) GlassBorder.copy(alpha = 0.35f) else NeonPurple,
-              RoundedCornerShape(50),
+          }
+
+          Box(
+            modifier = Modifier
+              .height(34.dp)
+              .clip(RoundedCornerShape(50))
+              .background(
+                if (isFollowed) Color.White.copy(alpha = 0.1f)
+                else NeonPurple.copy(alpha = 0.25f)
+              )
+              .border(
+                1.dp,
+                if (isFollowed) GlassBorder.copy(alpha = 0.35f) else NeonPurple,
+                RoundedCornerShape(50),
+              )
+              .clickable(onClick = onToggleFollow)
+              .padding(horizontal = 14.dp)
+              .testTag("follow_button_${entry.user.id}"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = if (isFollowed) "Following" else "Follow",
+              style = MaterialTheme.typography.labelMedium,
+              color = if (isFollowed) TextSecondary else Color.White,
+              fontWeight = FontWeight.SemiBold,
             )
-            .clickable(onClick = onToggleFollow)
-            .padding(horizontal = 14.dp)
-            .testTag("follow_button_${entry.user.id}"),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = if (isFollowed) "Following" else "Follow",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (isFollowed) TextSecondary else Color.White,
-            fontWeight = FontWeight.SemiBold,
-          )
+          }
         }
       }
     }

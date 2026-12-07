@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -46,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -53,7 +59,10 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -90,7 +99,9 @@ import com.example.data.model.FloatingReaction
 import com.example.data.model.MessageType
 import com.example.data.model.RoomMessage
 import com.example.data.model.SpeakerSeat
+import com.example.data.model.UserProfile
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WatchPlatform
 import com.example.ui.components.AnimatedEqualizerBars
 import com.example.ui.components.GlassSurfaceBox
 import com.example.ui.components.LevelBadge
@@ -130,11 +141,47 @@ fun LiveRoomScreen(
   onSendGift: (com.example.data.model.VirtualGift) -> Unit,
   onOpenBuyCoins: () -> Unit,
   onDismissCelebration: () -> Unit,
+  onOpenWatchParty: () -> Unit,
+  onCloseWatchPartySheet: () -> Unit,
+  onStartWatchParty: (WatchPlatform, String, String) -> Unit,
+  onStopWatchParty: () -> Unit,
+  onOpenGamesHub: () -> Unit,
+  onOpenDirectChat: (UserProfile) -> Unit,
+  onMicPermissionResult: (Boolean) -> Unit,
+  onToggleSpeakerphone: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   BackHandler { onMinimize() }
 
   val context = LocalContext.current
+  val micPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+    onResult = onMicPermissionResult,
+  )
+
+  val requestMicPermissionIfNeeded: () -> Unit = {
+    val granted = ContextCompat.checkSelfPermission(
+      context,
+      Manifest.permission.RECORD_AUDIO,
+    ) == PackageManager.PERMISSION_GRANTED
+    if (granted) {
+      onMicPermissionResult(true)
+    } else {
+      micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+  }
+
+  // Sync permission state when entering room
+  LaunchedEffect(room.id) {
+    val granted = ContextCompat.checkSelfPermission(
+      context,
+      Manifest.permission.RECORD_AUDIO,
+    ) == PackageManager.PERMISSION_GRANTED
+    onMicPermissionResult(granted)
+    if (!granted && state.currentUserSeatNumber != null) {
+      micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+  }
   var chatDraft by remember { mutableStateOf("") }
   var showEmojiPicker by remember { mutableStateOf(false) }
   var hostControlSeat by remember { mutableStateOf<SpeakerSeat?>(null) }
@@ -225,15 +272,102 @@ fun LiveRoomScreen(
         )
       }
 
+      // Synced YouTube / TikTok Watch Party Theater (visible to everyone in the room)
+      RoomWatchPartyTheater(
+        room = room,
+        onChangeVideo = onOpenWatchParty,
+        onStopWatchParty = onStopWatchParty,
+      )
+
+      // Live Voice Status & Speakerphone Toggle Bar
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Row(
+          modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(50))
+            .background(
+              if (!state.hasMicPermission) GoldCoin.copy(alpha = 0.16f)
+              else EmeraldLive.copy(alpha = 0.14f)
+            )
+            .border(
+              width = 0.9.dp,
+              color = if (!state.hasMicPermission) GoldCoin.copy(alpha = 0.6f) else EmeraldLive.copy(alpha = 0.45f),
+              shape = RoundedCornerShape(50),
+            )
+            .clickable(enabled = !state.hasMicPermission) { requestMicPermissionIfNeeded() }
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .testTag("room_voice_status_pill"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(8.dp)
+              .clip(CircleShape)
+              .background(if (!state.hasMicPermission) GoldCoin else EmeraldLive),
+          )
+          Text(
+            text = if (!state.hasMicPermission) "Tap to Allow Mic 🎙️" else state.voiceStatusMessage,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (!state.hasMicPermission) GoldCoin else Color.White,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        Row(
+          modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+              if (state.isSpeakerphoneOn) CyberCyan.copy(alpha = 0.18f)
+              else Color.White.copy(alpha = 0.10f)
+            )
+            .border(
+              width = 0.9.dp,
+              color = if (state.isSpeakerphoneOn) CyberCyan.copy(alpha = 0.6f) else GlassBorder.copy(alpha = 0.3f),
+              shape = RoundedCornerShape(50),
+            )
+            .clickable(onClick = onToggleSpeakerphone)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .testTag("room_speaker_toggle_button"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            imageVector = if (state.isSpeakerphoneOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+            contentDescription = if (state.isSpeakerphoneOn) "Speakerphone On" else "Earpiece Mode",
+            tint = if (state.isSpeakerphoneOn) CyberCyan else TextSecondary,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = if (state.isSpeakerphoneOn) "Speaker" else "Earpiece",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (state.isSpeakerphoneOn) CyberCyan else TextSecondary,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
       // Speaker Stage (Host + 8 seats = 9 seats)
       SpeakerSeatsStage(
         seats = room.seats,
         currentUserId = state.currentUser.id,
         isCurrentUserHost = state.isCurrentUserHost,
+        localAudioLevel = state.localAudioLevel,
         onSeatClick = { seat ->
           if (state.isCurrentUserHost && !seat.isHostSeat) {
             hostControlSeat = seat
           } else {
+            if (!state.hasMicPermission && !seat.isOccupied && !seat.isLocked) {
+              requestMicPermissionIfNeeded()
+            }
             onSeatClick(seat.seatNumber)
           }
         },
@@ -251,10 +385,87 @@ fun LiveRoomScreen(
         onQuickTakeSeat = {
           val openSeat = room.seats.firstOrNull { !it.isHostSeat && !it.isOccupied && !it.isLocked }
           if (openSeat != null) {
+            if (!state.hasMicPermission) {
+              requestMicPermissionIfNeeded()
+            }
             onSeatClick(openSeat.seatNumber)
           }
         },
       )
+
+      // Room Activities Bar: YouTube / TikTok Watch Party + 6 Mini-Games Arcade
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Row(
+          modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(50))
+            .background(
+              Brush.horizontalGradient(
+                listOf(LiveCrimson.copy(alpha = 0.25f), ElectricPink.copy(alpha = 0.22f))
+              )
+            )
+            .border(1.dp, ElectricPink.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .clickable(onClick = onOpenWatchParty)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("room_watch_party_button"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.PlayCircle,
+            contentDescription = "Watch YouTube or TikTok together",
+            tint = Color.White,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = if (room.watchPlatform == WatchPlatform.NONE) "YouTube / TikTok" else "Switch Video",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        Row(
+          modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(50))
+            .background(
+              Brush.horizontalGradient(
+                listOf(NeonPurple.copy(alpha = 0.30f), CyberCyan.copy(alpha = 0.22f))
+              )
+            )
+            .border(1.dp, CyberCyan.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .clickable(onClick = onOpenGamesHub)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("room_games_arcade_button"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.SportsEsports,
+            contentDescription = "Open 6 Mini-Games Arcade",
+            tint = GoldCoin,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = "6 Games Arcade",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
 
       // Live Chat Overlay
       Box(
@@ -307,8 +518,13 @@ fun LiveRoomScreen(
         isUserSeated = isUserSeated,
         isMicMuted = state.localMicMuted,
         onToggleMic = {
+          if (!state.hasMicPermission) {
+            requestMicPermissionIfNeeded()
+          }
           if (isUserSeated) {
-            onToggleMic()
+            if (state.hasMicPermission) {
+              onToggleMic()
+            }
           } else {
             val openSeat = room.seats.firstOrNull { !it.isHostSeat && !it.isOccupied && !it.isLocked }
             if (openSeat != null) {
@@ -344,9 +560,18 @@ fun LiveRoomScreen(
       onDismiss = onDismissCelebration,
     )
 
+    // Watch Party Setup Sheet (YouTube & TikTok)
+    if (state.showWatchPartySheet) {
+      WatchPartySetupSheet(
+        onStartWatchParty = onStartWatchParty,
+        onDismiss = onCloseWatchPartySheet,
+      )
+    }
+
     // Host Seat Management Dialog
     val seatForHost = hostControlSeat
     if (seatForHost != null) {
+      val occupant = seatForHost.occupant
       HostSeatControlDialog(
         seat = seatForHost,
         onToggleLock = {
@@ -359,7 +584,13 @@ fun LiveRoomScreen(
         },
         onSendGift = {
           hostControlSeat = null
-          onOpenGiftDrawer(seatForHost.occupant?.id)
+          onOpenGiftDrawer(occupant?.id)
+        },
+        onMessageFriend = occupant?.takeIf { it.id != state.currentUser.id }?.let { friend ->
+          {
+            hostControlSeat = null
+            onOpenDirectChat(friend)
+          }
         },
         onDismiss = { hostControlSeat = null },
       )
@@ -479,6 +710,7 @@ private fun SpeakerSeatsStage(
   seats: List<SpeakerSeat>,
   currentUserId: String,
   isCurrentUserHost: Boolean,
+  localAudioLevel: Float,
   onSeatClick: (SpeakerSeat) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -491,11 +723,13 @@ private fun SpeakerSeatsStage(
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     if (hostSeat != null) {
+      val hostIsSelf = hostSeat.occupant?.id == currentUserId
       SeatCell(
         seat = hostSeat,
-        isSelf = hostSeat.occupant?.id == currentUserId,
+        isSelf = hostIsSelf,
         isHostView = isCurrentUserHost,
         isHostCell = true,
+        isActivelySpeaking = if (hostIsSelf) !hostSeat.isMuted && localAudioLevel > 0.04f else hostSeat.isSpeaking && !hostSeat.isMuted,
         onClick = { onSeatClick(hostSeat) },
       )
     }
@@ -506,11 +740,13 @@ private fun SpeakerSeatsStage(
         horizontalArrangement = Arrangement.SpaceEvenly,
       ) {
         rowSeats.forEach { seat ->
+          val isSelf = seat.occupant?.id == currentUserId
           SeatCell(
             seat = seat,
-            isSelf = seat.occupant?.id == currentUserId,
+            isSelf = isSelf,
             isHostView = isCurrentUserHost,
             isHostCell = false,
+            isActivelySpeaking = if (isSelf) !seat.isMuted && localAudioLevel > 0.04f else seat.isSpeaking && !seat.isMuted,
             onClick = { onSeatClick(seat) },
             modifier = Modifier.weight(1f),
           )
@@ -526,6 +762,7 @@ private fun SeatCell(
   isSelf: Boolean,
   isHostView: Boolean,
   isHostCell: Boolean,
+  isActivelySpeaking: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -547,7 +784,7 @@ private fun SeatCell(
           user = occupant,
           size = avatarSize,
           emojiSize = if (isHostCell) 28.sp else 23.sp,
-          isSpeaking = seat.isSpeaking && !seat.isMuted,
+          isSpeaking = isActivelySpeaking,
           ringColor = if (isHostCell) GoldCoin else CyberCyan,
         )
 
@@ -732,25 +969,53 @@ private fun LiveChatBubble(message: RoomMessage) {
       }
     }
     MessageType.GIFT -> {
+      val isLionOrRoyal = (message.giftName?.contains("Lion", ignoreCase = true) == true) ||
+        (message.giftName?.contains("Palace", ignoreCase = true) == true) ||
+        (message.giftName?.contains("Yacht", ignoreCase = true) == true) ||
+        (message.giftName?.contains("Dragon", ignoreCase = true) == true)
       Row(
         modifier = Modifier
           .clip(RoundedCornerShape(14.dp))
           .background(
             Brush.horizontalGradient(
-              listOf(ElectricPink.copy(alpha = 0.28f), NeonPurple.copy(alpha = 0.24f))
+              if (isLionOrRoyal) {
+                listOf(GoldCoin.copy(alpha = 0.34f), ElectricPink.copy(alpha = 0.28f), NeonPurple.copy(alpha = 0.24f))
+              } else {
+                listOf(ElectricPink.copy(alpha = 0.28f), NeonPurple.copy(alpha = 0.24f))
+              }
             )
           )
-          .border(0.8.dp, GoldCoin.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+          .border(
+            width = if (isLionOrRoyal) 1.2.dp else 0.8.dp,
+            color = GoldCoin.copy(alpha = if (isLionOrRoyal) 0.9f else 0.55f),
+            shape = RoundedCornerShape(14.dp),
+          )
           .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Text(text = message.giftEmoji ?: "🎁", fontSize = 15.sp)
+        Text(text = message.giftEmoji ?: "🎁", fontSize = 16.sp)
+        if (isLionOrRoyal) {
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(50))
+              .background(GoldCoin.copy(alpha = 0.28f))
+              .padding(horizontal = 6.dp, vertical = 2.dp),
+          ) {
+            Text(
+              text = "VIP",
+              style = MaterialTheme.typography.labelSmall,
+              color = GoldCoin,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 9.sp,
+            )
+          }
+        }
         Text(
           text = "${message.senderName} ${message.text}",
           style = MaterialTheme.typography.bodySmall,
-          color = GoldCoin,
-          fontWeight = FontWeight.SemiBold,
+          color = if (isLionOrRoyal) Color.White else GoldCoin,
+          fontWeight = FontWeight.Bold,
         )
       }
     }
@@ -1003,6 +1268,7 @@ private fun HostSeatControlDialog(
   onToggleLock: () -> Unit,
   onToggleRemoteMute: () -> Unit,
   onSendGift: () -> Unit,
+  onMessageFriend: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   AlertDialog(
@@ -1044,6 +1310,17 @@ private fun HostSeatControlDialog(
             Icon(Icons.Filled.CardGiftcard, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text("Send Gift")
+          }
+          if (onMessageFriend != null) {
+            Button(
+              onClick = onMessageFriend,
+              colors = ButtonDefaults.buttonColors(containerColor = CyberCyan),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(Icons.Filled.Chat, contentDescription = null, tint = VoidObsidian, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Message Friend", color = VoidObsidian, fontWeight = FontWeight.Bold)
+            }
           }
         }
         OutlinedButton(

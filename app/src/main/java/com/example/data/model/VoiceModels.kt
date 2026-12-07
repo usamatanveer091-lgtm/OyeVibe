@@ -87,6 +87,7 @@ enum class GiftTier {
   COMMON,
   RARE,
   LEGENDARY,
+  MYTHIC,
 }
 
 data class VirtualGift(
@@ -97,6 +98,8 @@ data class VirtualGift(
   val tier: GiftTier,
   val accentColorHex: Long,
   val tagline: String,
+  @DrawableRes val artworkRes: Int? = null,
+  val isLionGift: Boolean = false,
 )
 
 data class ActiveGiftCelebration(
@@ -106,6 +109,12 @@ data class ActiveGiftCelebration(
   val recipientName: String,
   val createdAtMs: Long = System.currentTimeMillis(),
 )
+
+enum class WatchPlatform(val label: String, val badgeEmoji: String) {
+  NONE("Off", ""),
+  YOUTUBE("YouTube", "▶️"),
+  TIKTOK("TikTok", "🎵"),
+}
 
 data class VoiceRoom(
   val id: String,
@@ -122,6 +131,11 @@ data class VoiceRoom(
   val audience: List<UserProfile>,
   val messages: List<RoomMessage>,
   val announcement: String = "Welcome! Be kind, drop a vibe & tap an empty seat to join the mic.",
+  val watchPlatform: WatchPlatform = WatchPlatform.NONE,
+  val watchUrl: String = "",
+  val watchTitle: String = "",
+  val watchStartedBy: String = "",
+  val watchUpdatedAtMs: Long = 0L,
 )
 
 enum class LeaderboardPeriod(val label: String) {
@@ -189,3 +203,36 @@ data class DepositRequest(
   val adminNote: String? = null,
   val createdAtMs: Long = System.currentTimeMillis(),
 )
+
+data class DirectChatThread(
+  val chatId: String,
+  val friendId: String,
+  val friendName: String,
+  val friendEmoji: String,
+  val lastMessage: String,
+  val lastSenderId: String,
+  val updatedAtMs: Long = System.currentTimeMillis(),
+)
+
+data class DirectMessage(
+  val id: String,
+  val chatId: String,
+  val senderId: String,
+  val senderName: String,
+  val text: String,
+  val timestampMs: Long = System.currentTimeMillis(),
+)
+
+enum class MiniGameType(
+  val title: String,
+  val emoji: String,
+  val subtitle: String,
+  val accentColorHex: Long,
+) {
+  GREEDY_LION("Greedy Lion", "🦁", "8-Slot Wheel x45 Jackpot", 0xFFF59E0B),
+  TEEN_PATTI("Teen Patti", "🃏", "Classic 3-Card Flash", 0xFFEC4899),
+  TEEN_PATTI_PRO("Teen Patti Pro", "👑", "Joker Wild VIP Table", 0xFFA855F7),
+  FISHING_HUNT("Fishing Hunt", "🐟", "Neon Ocean Cannon", 0xFF06B6D4),
+  ROCKET("Rocket", "🚀", "Sky Multiplier Crash", 0xFFF43F5E),
+  CHICKEN_RUN("Chicken Run", "🐔", "Lucky Lane Dash x12", 0xFF10B981),
+}

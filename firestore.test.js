@@ -384,4 +384,193 @@ test("Rooms lifecycle, atomic batch room creation, participant seat join, and ro
   await assertSucceeds(
     aliceDb.collection("rooms").doc("room_1").collection("messages").where("roomActive", "==", true).get()
   );
+
+  // Watch Party YouTube / TikTok update inside active room
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("room_1").update({
+      watchPlatform: "YOUTUBE",
+      watchUrl: "https://www.youtube.com/watch?v=jfKfPfyJRdk",
+      watchTitle: "Lofi Beats Radio",
+      watchStartedBy: "Bob",
+      watchUpdatedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Rejects unsupported watchPlatform
+  await assertFails(
+    bobDb.collection("rooms").doc("room_1").update({
+      watchPlatform: "UNKNOWN_APP",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
 });
+
+test("Friends 1-on-1 Direct Chat enforces participant-only read/write isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789").firestore();
+
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
+  const participants = [ALICE_UID, BOB_UID];
+  const now = new Date(Date.now() - 1500);
+
+  // Atomic create of chat thread + first DM message
+  const batch = aliceDb.batch();
+  batch.set(aliceDb.collection("chats").doc(chatId), {
+    participants,
+    user1Id: ALICE_UID,
+    user1Name: "Alice Vibe",
+    user1Emoji: "🎙️",
+    user2Id: BOB_UID,
+    user2Name: "Bob",
+    user2Emoji: "🎧",
+    lastMessage: "Salam Bob! Join my room",
+    lastSenderId: ALICE_UID,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("dm_1"),
+    {
+      chatId,
+      participants,
+      senderId: ALICE_UID,
+      senderName: "Alice Vibe",
+      text: "Salam Bob! Join my room",
+      createdAt: now,
+    }
+  );
+  await assertSucceeds(batch.commit());
+
+  // Both Alice & Bob can list their chats and read messages
+  await assertSucceeds(aliceDb.collection("chats").where("participants", "array-contains", ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("chats").doc(chatId).collection("messages").where("participants", "array-contains", BOB_UID).get());
+
+  // Charlie cannot read, list, or inject messages into Alice & Bob's chat
+  await assertFails(charlieDb.collection("chats").doc(chatId).get());
+  await assertFails(charlieDb.collection("chats").doc(chatId).collection("messages").doc("dm_1").get());
+  await assertFails(charlieDb.collection("chats").doc(chatId).collection("messages").get());
+  await assertFails(charlieDb.collection("chats").doc(chatId).collection("messages").where("participants", "array-contains", ALICE_UID).get());
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").doc("dm_hack").set({
+      chatId,
+      participants,
+      senderId: "charlie_789",
+      senderName: "Charlie",
+      text: "Sneak in",
+      createdAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob replies cleanly
+  const replyBatch = bobDb.batch();
+  replyBatch.update(bobDb.collection("chats").doc(chatId), {
+    lastMessage: "Coming right now!",
+    lastSenderId: BOB_UID,
+    updatedAt: new Date(Date.now() - 300),
+  });
+  replyBatch.set(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("dm_2"),
+    {
+      chatId,
+      participants,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      text: "Coming right now!",
+      createdAt: new Date(Date.now() - 300),
+    }
+  );
+  await assertSucceeds(replyBatch.commit());
+});
+
+test("WebRTC voice_peers & voice_signals signaling enforces participant isolation and valid payloads", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789").firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Create room first
+  await assertSucceeds(aliceDb.collection("rooms").doc("room_voice").set(validRoomPayload(ALICE_UID)));
+
+  // Alice and Bob join voice_peers under their own UIDs
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_voice").collection("voice_peers").doc(ALICE_UID).set({
+      roomId: "room_voice",
+      userId: ALICE_UID,
+      roomActive: true,
+      muted: false,
+      joinedAtMs: Date.now(),
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("room_voice").collection("voice_peers").doc(BOB_UID).set({
+      roomId: "room_voice",
+      userId: BOB_UID,
+      roomActive: true,
+      muted: true,
+      joinedAtMs: Date.now(),
+      updatedAt: now,
+    })
+  );
+
+  // Bob cannot impersonate Alice's voice_peer doc
+  await assertFails(
+    bobDb.collection("rooms").doc("room_voice").collection("voice_peers").doc(ALICE_UID).update({
+      muted: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Filtered voice_peers list succeeds
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("room_voice").collection("voice_peers").where("roomActive", "==", true).get()
+  );
+
+  // Alice sends WebRTC OFFER to Bob
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_voice").collection("voice_signals").doc("sig_1").set({
+      roomId: "room_voice",
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      type: "OFFER",
+      sessionTag: "sess_1",
+      sdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
+      createdAt: now,
+    })
+  );
+
+  // Charlie cannot read Alice->Bob signal or spoof fromUid == ALICE_UID
+  await assertFails(
+    charlieDb.collection("rooms").doc("room_voice").collection("voice_signals").doc("sig_1").get()
+  );
+  await assertFails(
+    charlieDb.collection("rooms").doc("room_voice").collection("voice_signals").doc("sig_spoof").set({
+      roomId: "room_voice",
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      type: "ICE",
+      sessionTag: "sess_1",
+      candidate: "candidate:1",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      createdAt: now,
+    })
+  );
+
+  // Bob queries incoming signals to his UID and deletes processed signal
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("room_voice").collection("voice_signals").where("toUid", "==", BOB_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("room_voice").collection("voice_signals").doc("sig_1").delete()
+  );
+
+  // Bob cleans up his own voice_peer doc on leave
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("room_voice").collection("voice_peers").doc(BOB_UID).delete()
+  );
+});
+
+

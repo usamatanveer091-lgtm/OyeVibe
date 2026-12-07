@@ -91,6 +91,11 @@
         "listenerCount": { "type": "integer" },
         "seats": { "type": "array" },
         "audience": { "type": "array" },
+        "watchPlatform": { "type": "string", "enum": ["NONE", "YOUTUBE", "TIKTOK"] },
+        "watchUrl": { "type": "string" },
+        "watchTitle": { "type": "string" },
+        "watchStartedBy": { "type": "string" },
+        "watchUpdatedAtMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -157,6 +162,75 @@
         "userId", "userName", "userHandle", "method", "currencyType", "coinsAmount", "pkrAmount",
         "senderPhone", "transactionId", "status", "createdAt", "updatedAt"
       ]
+    },
+    "DirectChatThread": {
+      "title": "DirectChatThread",
+      "description": "Private 1-on-1 direct chat thread between two OyeVibe friends.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array" },
+        "user1Id": { "type": "string" },
+        "user1Name": { "type": "string" },
+        "user1Emoji": { "type": "string" },
+        "user2Id": { "type": "string" },
+        "user2Name": { "type": "string" },
+        "user2Emoji": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participants", "user1Id", "user1Name", "user1Emoji",
+        "user2Id", "user2Name", "user2Emoji", "lastMessage", "lastSenderId",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DirectMessageDoc": {
+      "title": "DirectMessageDoc",
+      "description": "Direct 1-on-1 chat message inside a friend chat thread.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "participants": { "type": "array" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "participants", "senderId", "senderName", "text", "createdAt"]
+    },
+    "VoicePeerDoc": {
+      "title": "VoicePeerDoc",
+      "description": "Active WebRTC audio participant presence inside a live room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "userId": { "type": "string" },
+        "roomActive": { "type": "boolean" },
+        "muted": { "type": "boolean" },
+        "joinedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "userId", "roomActive", "muted", "joinedAtMs", "updatedAt"]
+    },
+    "VoiceSignalDoc": {
+      "title": "VoiceSignalDoc",
+      "description": "WebRTC SDP offer/answer or ICE candidate signal directed from one peer to another.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "type": { "type": "string", "enum": ["OFFER", "ANSWER", "ICE", "RENEGOTIATE"] },
+        "sessionTag": { "type": "string" },
+        "sdp": { "type": "string" },
+        "candidate": { "type": "string" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "fromUid", "toUid", "type", "sessionTag", "createdAt"]
     }
   },
   "firestore": {
@@ -174,7 +248,7 @@
     },
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/VoiceRoomDoc" },
-      "description": "Live voice chat rooms and speaker seats."
+      "description": "Live voice chat rooms, speaker seats, and synced Watch Party."
     },
     "/rooms/{roomId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/RoomMessageDoc" },
@@ -187,6 +261,22 @@
     "/deposit_requests/{requestId}": {
       "schema": { "$ref": "#/entities/DepositRequestDoc" },
       "description": "User coin purchase requests awaiting admin approval."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChatThread" },
+      "description": "Private 1-on-1 friend chat metadata scoped to both participants."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessageDoc" },
+      "description": "Private 1-on-1 friend chat messages scoped to both participants."
+    },
+    "/rooms/{roomId}/voice_peers/{peerId}": {
+      "schema": { "$ref": "#/entities/VoicePeerDoc" },
+      "description": "Active WebRTC audio participants inside a voice room."
+    },
+    "/rooms/{roomId}/voice_signals/{signalId}": {
+      "schema": { "$ref": "#/entities/VoiceSignalDoc" },
+      "description": "Peer-to-peer WebRTC SDP and ICE signals inside a voice room."
     }
   }
 }
