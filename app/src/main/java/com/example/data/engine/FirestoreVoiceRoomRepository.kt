@@ -26,6 +26,10 @@ import com.example.data.model.UserProfile
 import com.example.data.model.VirtualGift
 import com.example.data.model.VoiceRoom
 import com.example.data.model.WatchPlatform
+import com.example.data.model.WithdrawPreset
+import com.example.data.model.WithdrawRequest
+import com.example.data.model.WithdrawStatus
+import com.example.data.model.calculateWithdrawPkr
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -610,6 +614,225 @@ class FirestoreVoiceRoomRepository(
       pkrAmount = (data["pkrAmount"] as? Number)?.toInt() ?: 0,
       senderPhone = data["senderPhone"] as? String ?: "",
       transactionId = data["transactionId"] as? String ?: "",
+      status = status,
+      adminNote = data["adminNote"] as? String,
+      createdAtMs = ts.toDate().time,
+    )
+  }
+
+  fun getWithdrawPresets(): List<WithdrawPreset> = listOf(
+    WithdrawPreset("wd_d250", amount = 250, pkrAmount = calculateWithdrawPkr(250, DepositCurrency.DIAMONDS), currency = DepositCurrency.DIAMONDS),
+    WithdrawPreset("wd_d500", amount = 500, pkrAmount = calculateWithdrawPkr(500, DepositCurrency.DIAMONDS), currency = DepositCurrency.DIAMONDS),
+    WithdrawPreset("wd_d1000", amount = 1000, pkrAmount = calculateWithdrawPkr(1000, DepositCurrency.DIAMONDS), currency = DepositCurrency.DIAMONDS),
+    WithdrawPreset("wd_d2500", amount = 2500, pkrAmount = calculateWithdrawPkr(2500, DepositCurrency.DIAMONDS), currency = DepositCurrency.DIAMONDS),
+    WithdrawPreset("wd_c500", amount = 500, pkrAmount = calculateWithdrawPkr(500, DepositCurrency.COINS), currency = DepositCurrency.COINS),
+    WithdrawPreset("wd_c1500", amount = 1500, pkrAmount = calculateWithdrawPkr(1500, DepositCurrency.COINS), currency = DepositCurrency.COINS),
+    WithdrawPreset("wd_c3000", amount = 3000, pkrAmount = calculateWithdrawPkr(3000, DepositCurrency.COINS), currency = DepositCurrency.COINS),
+    WithdrawPreset("wd_c7000", amount = 7000, pkrAmount = calculateWithdrawPkr(7000, DepositCurrency.COINS), currency = DepositCurrency.COINS),
+  )
+
+  fun observeMyWithdrawRequests(userId: String): Flow<List<WithdrawRequest>> = flow {
+    if (userId.isBlank()) {
+      emit(emptyList())
+      return@flow
+    }
+    val path = "withdraw_requests"
+    emitAll(
+      db.collection(path)
+        .whereEqualTo("userId", userId)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull(::mapToWithdrawRequest)
+            .sortedByDescending { it.createdAtMs }
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        }
+    )
+  }
+
+  fun observeAllWithdrawRequestsForAdmin(currentUserId: String): Flow<List<WithdrawRequest>> = flow {
+    if (currentUserId.isBlank() || !isCurrentUserAdmin()) {
+      emit(emptyList())
+      return@flow
+    }
+    val path = "withdraw_requests"
+    emitAll(
+      db.collection(path)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull(::mapToWithdrawRequest)
+            .sortedWith(
+              compareBy<WithdrawRequest> { it.status != WithdrawStatus.PENDING }
+                .thenByDescending { it.createdAtMs }
+            )
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        }
+    )
+  }
+
+  suspend fun submitWithdrawRequest(
+    user: UserProfile,
+    currency: DepositCurrency,
+    amount: Int,
+    method: PaymentMethod,
+    accountTitle: String,
+    accountNumber: String,
+  ): Result<Int> {
+    val minAmount = if (currency == DepositCurrency.DIAMONDS) 250 else 500
+    val cleanTitle = accountTitle.trim().take(60)
+    val cleanNumber = accountNumber.trim().take(24)
+    if (amount < minAmount || amount > 1_000_000) {
+      return Result.failure(IllegalArgumentException("Minimum ${currency.label} withdraw is $minAmount."))
+    }
+    if (cleanTitle.length < 2) {
+      return Result.failure(IllegalArgumentException("Enter the account holder name (at least 2 characters)."))
+    }
+    if (cleanNumber.length < 7) {
+      return Result.failure(IllegalArgumentException("Enter a valid ${method.displayName} number (at least 7 digits)."))
+    }
+    val pkrAmount = calculateWithdrawPkr(amount, currency)
+    if (pkrAmount < 50) {
+      return Result.failure(IllegalArgumentException("Minimum payout is Rs. 50."))
+    }
+    val reqId = "wd_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    val docPath = "withdraw_requests/$reqId"
+    return try {
+      val uid = requireUserId()
+      check(uid == user.id) { "Signed-in user mismatch" }
+      val safeHandle = user.handle.trim().take(24).let { if (it.length >= 2) it else "@oyevibe" }
+      val balanceField = if (currency == DepositCurrency.DIAMONDS) "diamondsBalance" else "coinsBalance"
+      val userRef = db.collection("users").document(uid)
+      val withdrawRef = db.collection("withdraw_requests").document(reqId)
+
+      db.runTransaction { tx ->
+        val userSnap = tx.get(userRef)
+        val liveBalance = (userSnap.get(balanceField) as? Number)?.toLong() ?: 0L
+        if (liveBalance < amount.toLong()) {
+          throw IllegalStateException("Insufficient ${currency.label} balance ($liveBalance available).")
+        }
+        tx.update(
+          userRef,
+          mapOf(
+            balanceField to (liveBalance - amount.toLong()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        tx.set(
+          withdrawRef,
+          mapOf(
+            "userId" to uid,
+            "userName" to user.name.take(30).ifEmpty { "OyeVibe User" },
+            "userHandle" to safeHandle,
+            "method" to method.name,
+            "currencyType" to currency.name,
+            "amount" to amount.toLong(),
+            "pkrAmount" to pkrAmount.toLong(),
+            "accountTitle" to cleanTitle,
+            "accountNumber" to cleanNumber,
+            "status" to WithdrawStatus.PENDING.name,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }.await()
+
+      Result.success(pkrAmount)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun reviewWithdrawRequest(
+    request: WithdrawRequest,
+    approve: Boolean,
+    adminNote: String = "",
+  ): Result<Unit> {
+    val docPath = "withdraw_requests/${request.id}"
+    return try {
+      requireUserId()
+      val batch = db.batch()
+      val status = if (approve) WithdrawStatus.APPROVED.name else WithdrawStatus.REJECTED.name
+      val cleanNote = adminNote.trim().take(120)
+        .ifEmpty {
+          if (approve) "Paid Rs. ${request.pkrAmount} via ${request.method.displayName}"
+          else "Rejected & ${request.amount} ${request.currency.label} refunded"
+        }
+      batch.update(
+        db.collection("withdraw_requests").document(request.id),
+        mapOf(
+          "status" to status,
+          "adminNote" to cleanNote,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      if (!approve) {
+        val balanceField = if (request.currency == DepositCurrency.DIAMONDS) {
+          "diamondsBalance"
+        } else {
+          "coinsBalance"
+        }
+        batch.update(
+          db.collection("users").document(request.userId),
+          mapOf(
+            balanceField to FieldValue.increment(request.amount.toLong()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }
+      batch.commit().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  private fun mapToWithdrawRequest(doc: DocumentSnapshot): WithdrawRequest? {
+    val data = doc.data ?: return null
+    val userId = data["userId"] as? String ?: return null
+    val rawMethod = data["method"] as? String ?: "JAZZCASH"
+    val method = enumValues<PaymentMethod>().firstOrNull { it.name == rawMethod } ?: PaymentMethod.JAZZCASH
+    val rawCurrency = data["currencyType"] as? String ?: "DIAMONDS"
+    val currency = enumValues<DepositCurrency>().firstOrNull { it.name == rawCurrency } ?: DepositCurrency.DIAMONDS
+    val rawStatus = data["status"] as? String ?: "PENDING"
+    val status = enumValues<WithdrawStatus>().firstOrNull { it.name == rawStatus } ?: WithdrawStatus.PENDING
+    val ts = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+      ?: Timestamp.now()
+    return WithdrawRequest(
+      id = doc.id,
+      userId = userId,
+      userName = data["userName"] as? String ?: "User",
+      userHandle = data["userHandle"] as? String ?: "@user",
+      method = method,
+      currency = currency,
+      amount = (data["amount"] as? Number)?.toInt() ?: 0,
+      pkrAmount = (data["pkrAmount"] as? Number)?.toInt() ?: 0,
+      accountTitle = data["accountTitle"] as? String ?: "",
+      accountNumber = data["accountNumber"] as? String ?: "",
       status = status,
       adminNote = data["adminNote"] as? String,
       createdAtMs = ts.toDate().time,

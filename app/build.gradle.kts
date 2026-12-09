@@ -118,6 +118,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.stream.webrtc.android)
+  implementation(libs.androidx.biometric)
+  implementation(libs.androidx.fragment.ktx)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

@@ -141,6 +141,28 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidWithdrawRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 30 &&
+             data.userHandle is string && data.userHandle.size() >= 2 && data.userHandle.size() <= 24 &&
+             data.method is string && data.method in ['JAZZCASH', 'EASYPAISA'] &&
+             data.currencyType is string && data.currencyType in ['COINS', 'DIAMONDS'] &&
+             data.amount is int && data.amount <= 1000000 &&
+             data.pkrAmount is int && data.pkrAmount >= 50 && data.pkrAmount <= 1000000 &&
+             (
+               (data.currencyType == 'DIAMONDS' && data.amount >= 250 &&
+                 data.pkrAmount * 100 <= data.amount * 75 && data.pkrAmount * 100 >= data.amount * 70) ||
+               (data.currencyType == 'COINS' && data.amount >= 500 &&
+                 data.pkrAmount * 100 <= data.amount * 16 && data.pkrAmount * 100 >= data.amount * 14)
+             ) &&
+             data.accountTitle is string && data.accountTitle.size() >= 2 && data.accountTitle.size() <= 60 &&
+             data.accountNumber is string && data.accountNumber.size() >= 7 && data.accountNumber.size() <= 24 &&
+             data.status is string && data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 120)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidChatId(id) {
       return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -575,6 +597,48 @@ service cloud.firestore {
                          ]) &&
                          isValidDirectMessage(incoming());
       }
+    }
+
+    // 7. JazzCash & EasyPaisa Withdraw Requests
+    match /withdraw_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       !('adminNote' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'userId', 'userName', 'userHandle', 'method', 'currencyType',
+                         'amount', 'pkrAmount', 'accountTitle', 'accountNumber',
+                         'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userName', 'userHandle', 'method', 'currencyType',
+                         'amount', 'pkrAmount', 'accountTitle', 'accountNumber',
+                         'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidWithdrawRequest(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       existing().status == 'PENDING' &&
+                       (incoming().status == 'APPROVED' || incoming().status == 'REJECTED') &&
+                       incoming().userId == existing().userId &&
+                       incoming().userName == existing().userName &&
+                       incoming().userHandle == existing().userHandle &&
+                       incoming().method == existing().method &&
+                       incoming().currencyType == existing().currencyType &&
+                       incoming().amount == existing().amount &&
+                       incoming().pkrAmount == existing().pkrAmount &&
+                       incoming().accountTitle == existing().accountTitle &&
+                       incoming().accountNumber == existing().accountNumber &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidWithdrawRequest(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'adminNote', 'updatedAt'
+                       ]);
     }
   }
 }

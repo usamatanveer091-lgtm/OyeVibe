@@ -10,6 +10,7 @@ import com.example.data.engine.VoiceAudioEngine
 import com.example.data.firebase.unwrapFirestoreMessage
 import com.example.data.model.ActiveGiftCelebration
 import com.example.data.model.CoinPackage
+import com.example.data.model.DepositCurrency
 import com.example.data.model.DepositPaymentConfig
 import com.example.data.model.DepositRequest
 import com.example.data.model.DirectChatThread
@@ -28,7 +29,10 @@ import com.example.data.model.RoomWallpaper
 import com.example.data.model.UserProfile
 import com.example.data.model.VirtualGift
 import com.example.data.model.VoiceRoom
+import com.example.data.model.WalletSheetTab
 import com.example.data.model.WatchPlatform
+import com.example.data.model.WithdrawPreset
+import com.example.data.model.WithdrawRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -91,14 +95,20 @@ data class OyeVibeUiState(
   val followedUserIds: Set<String> = emptySet(),
   val isAdmin: Boolean = false,
   val coinPackages: List<CoinPackage> = emptyList(),
+  val withdrawPresets: List<WithdrawPreset> = emptyList(),
   val depositConfig: DepositPaymentConfig = DepositPaymentConfig(),
   val myDepositRequests: List<DepositRequest> = emptyList(),
   val adminDepositRequests: List<DepositRequest> = emptyList(),
+  val myWithdrawRequests: List<WithdrawRequest> = emptyList(),
+  val adminWithdrawRequests: List<WithdrawRequest> = emptyList(),
   val showBuyCoinsSheet: Boolean = false,
+  val walletSheetTab: WalletSheetTab = WalletSheetTab.DEPOSIT,
   val showAdminDeskSheet: Boolean = false,
   val isSubmittingDeposit: Boolean = false,
+  val isSubmittingWithdraw: Boolean = false,
   val isSavingDepositConfig: Boolean = false,
   val reviewingDepositId: String? = null,
+  val reviewingWithdrawId: String? = null,
   val showWatchPartySheet: Boolean = false,
   val directChats: List<DirectChatThread> = emptyList(),
   val activeChatFriend: UserProfile? = null,
@@ -153,6 +163,7 @@ class OyeVibeViewModel(
     OyeVibeUiState(
       giftCatalog = repository.getGiftCatalog(),
       coinPackages = repository.getCoinPackages(),
+      withdrawPresets = repository.getWithdrawPresets(),
       isAdmin = repository.isCurrentUserAdmin(),
     )
   )
@@ -315,6 +326,27 @@ class OyeVibeViewModel(
             _uiState.update { it.copy(adminDepositRequests = allRequests) }
           }
       }
+
+      viewModelScope.launch {
+        repository.observeAllWithdrawRequestsForAdmin(currentUserId)
+          .catch { error ->
+            if (error is CancellationException) throw error
+            showToast(unwrapFirestoreMessage(error, "Unable to load withdraw queue"))
+          }
+          .collect { allWithdraws ->
+            _uiState.update { it.copy(adminWithdrawRequests = allWithdraws) }
+          }
+      }
+    }
+
+    viewModelScope.launch {
+      repository.observeMyWithdrawRequests(currentUserId)
+        .catch { error ->
+          if (error is CancellationException) throw error
+        }
+        .collect { withdraws ->
+          _uiState.update { it.copy(myWithdrawRequests = withdraws) }
+        }
     }
 
     viewModelScope.launch {
@@ -925,8 +957,16 @@ class OyeVibeViewModel(
     }
   }
 
-  fun openBuyCoinsSheet() {
-    _uiState.update { it.copy(showBuyCoinsSheet = true) }
+  fun openBuyCoinsSheet(initialTab: WalletSheetTab = WalletSheetTab.DEPOSIT) {
+    _uiState.update { it.copy(showBuyCoinsSheet = true, walletSheetTab = initialTab) }
+  }
+
+  fun openWithdrawSheet() {
+    _uiState.update { it.copy(showBuyCoinsSheet = true, walletSheetTab = WalletSheetTab.WITHDRAW) }
+  }
+
+  fun selectWalletSheetTab(tab: WalletSheetTab) {
+    _uiState.update { it.copy(walletSheetTab = tab) }
   }
 
   fun closeBuyCoinsSheet() {
@@ -966,6 +1006,34 @@ class OyeVibeViewModel(
         showToast("${coinPackage.currency.label} deposit request submitted! Added once verified by admin.")
       } else {
         showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to submit deposit request")
+      }
+    }
+  }
+
+  fun submitWithdrawRequest(
+    currency: DepositCurrency,
+    amount: Int,
+    method: PaymentMethod,
+    accountTitle: String,
+    accountNumber: String,
+  ) {
+    val me = _uiState.value.currentUser
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSubmittingWithdraw = true) }
+      val result = repository.submitWithdrawRequest(
+        user = me,
+        currency = currency,
+        amount = amount,
+        method = method,
+        accountTitle = accountTitle,
+        accountNumber = accountNumber,
+      )
+      _uiState.update { it.copy(isSubmittingWithdraw = false) }
+      val pkr = result.getOrNull()
+      if (pkr != null) {
+        showToast("Withdraw request for Rs. $pkr submitted! Admin will send to ${method.displayName}.")
+      } else {
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to submit withdraw request")
       }
     }
   }
@@ -1018,6 +1086,28 @@ class OyeVibeViewModel(
         }
       } else {
         showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to review deposit request")
+      }
+    }
+  }
+
+  fun reviewWithdrawRequest(
+    request: WithdrawRequest,
+    approve: Boolean,
+    adminNote: String = "",
+  ) {
+    if (!repository.isCurrentUserAdmin()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(reviewingWithdrawId = request.id) }
+      val result = repository.reviewWithdrawRequest(request, approve, adminNote)
+      _uiState.update { it.copy(reviewingWithdrawId = null) }
+      if (result.isSuccess) {
+        if (approve) {
+          showToast("Marked Rs. ${request.pkrAmount} paid to ${request.userName}!")
+        } else {
+          showToast("Withdraw rejected & ${request.amount} ${request.currency.label} refunded.")
+        }
+      } else {
+        showToast(result.exceptionOrNull()?.localizedMessage ?: "Failed to review withdraw request")
       }
     }
   }

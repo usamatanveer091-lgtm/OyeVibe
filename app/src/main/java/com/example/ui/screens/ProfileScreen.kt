@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.DepositStatus
 import com.example.data.model.UserProfile
+import com.example.data.model.WithdrawStatus
+import com.example.security.AppLockConfig
 import com.example.ui.components.GlassSurfaceBox
 import com.example.ui.components.LevelBadge
 import com.example.ui.components.UserAvatarCircle
@@ -76,9 +80,13 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun ProfileScreen(
   state: OyeVibeUiState,
+  appLockConfig: AppLockConfig,
   onUpdateProfile: (name: String, bio: String, avatarEmoji: String) -> Unit,
   onOpenBuyCoins: () -> Unit,
+  onOpenWithdraw: () -> Unit,
   onOpenAdminDesk: () -> Unit,
+  onOpenAppLockSettings: () -> Unit,
+  onLockAppNow: () -> Unit,
   onOpenCreateRoom: () -> Unit,
   onShowToast: (String) -> Unit,
   onSignOut: () -> Unit,
@@ -269,44 +277,70 @@ fun ProfileScreen(
           }
 
           val myPendingDeposits = state.myDepositRequests.count { it.status == DepositStatus.PENDING }
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(48.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(GoldGradient)
-              .clickable(onClick = onOpenBuyCoins)
-              .testTag("buy_coins_button"),
-            contentAlignment = Alignment.Center,
+          val myPendingWithdraws = state.myWithdrawRequests.count { it.status == WithdrawStatus.PENDING }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(GoldGradient)
+                .clickable(onClick = onOpenBuyCoins)
+                .testTag("buy_coins_button"),
+              contentAlignment = Alignment.Center,
             ) {
-              Icon(
-                imageVector = Icons.Filled.AccountBalanceWallet,
-                contentDescription = null,
-                tint = Color.Black,
-                modifier = Modifier.size(18.dp),
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.AccountBalanceWallet,
+                  contentDescription = null,
+                  tint = Color.Black,
+                  modifier = Modifier.size(17.dp),
+                )
+                Text(
+                  text = if (myPendingDeposits > 0) "Deposit ($myPendingDeposits)" else "Deposit (Buy)",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = Color.Black,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.horizontalGradient(listOf(EmeraldLive, CyberCyan)))
+                .clickable(onClick = onOpenWithdraw)
+                .testTag("withdraw_cash_button"),
+              contentAlignment = Alignment.Center,
+            ) {
               Text(
-                text = if (myPendingDeposits > 0) {
-                  "Buy Coins & Diamonds • $myPendingDeposits Pending"
-                } else {
-                  "Buy Coins & Diamonds (JazzCash / EasyPaisa)"
-                },
+                text = if (myPendingWithdraws > 0) "💸 Withdraw ($myPendingWithdraws)" else "💸 Withdraw Cash",
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.Black,
                 fontWeight = FontWeight.Bold,
               )
             }
           }
+          Text(
+            text = "JazzCash & EasyPaisa supported for both Deposit & Withdraw",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+          )
         }
       }
     }
 
     if (state.isAdmin) {
-      val adminPending = state.adminDepositRequests.count { it.status == DepositStatus.PENDING }
+      val adminPending = state.adminDepositRequests.count { it.status == DepositStatus.PENDING } +
+        state.adminWithdrawRequests.count { it.status == WithdrawStatus.PENDING }
       item {
         GlassSurfaceBox(
           modifier = Modifier.fillMaxWidth(),
@@ -341,7 +375,7 @@ fun ProfileScreen(
                     fontWeight = FontWeight.Bold,
                   )
                   Text(
-                    text = "Manage JazzCash/EasyPaisa & approve deposits",
+                    text = "Manage JazzCash/EasyPaisa deposits & withdraw payouts",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                   )
@@ -380,6 +414,110 @@ fun ProfileScreen(
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
               )
+            }
+          }
+        }
+      }
+    }
+
+    // Security & App Lock (Password + Fingerprint + Forgot/Recover)
+    item {
+      GlassSurfaceBox(
+        modifier = Modifier.fillMaxWidth(),
+        borderBrush = Brush.horizontalGradient(
+          listOf(
+            if (appLockConfig.isEnabled) EmeraldLive.copy(alpha = 0.7f) else NeonPurple.copy(alpha = 0.6f),
+            CyberCyan.copy(alpha = 0.5f),
+          )
+        ),
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(
+                imageVector = if (appLockConfig.fingerprintEnabled) Icons.Filled.Fingerprint else Icons.Filled.Lock,
+                contentDescription = "App Security & Lock",
+                tint = if (appLockConfig.isEnabled) EmeraldLive else CyberCyan,
+                modifier = Modifier.size(24.dp),
+              )
+              Column {
+                Text(
+                  text = "App Password & Fingerprint",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = TextPrimary,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = when {
+                    appLockConfig.isEnabled && appLockConfig.fingerprintEnabled ->
+                      "Password + Fingerprint Lock ON • Recovery Ready"
+                    appLockConfig.isEnabled ->
+                      "Password Lock ON • Tap to enable Fingerprint"
+                    else ->
+                      "Set Password, Fingerprint & Forgot Recovery"
+                  },
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (appLockConfig.isEnabled) EmeraldLive else TextSecondary,
+                )
+              }
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(CyberCyan.copy(alpha = 0.16f))
+                .border(1.dp, CyberCyan.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenAppLockSettings)
+                .testTag("profile_app_lock_settings_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = if (appLockConfig.isEnabled) "Manage Lock & Password" else "Set Password / Fingerprint",
+                style = MaterialTheme.typography.labelLarge,
+                color = CyberCyan,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+
+            if (appLockConfig.isEnabled) {
+              Box(
+                modifier = Modifier
+                  .height(48.dp)
+                  .clip(RoundedCornerShape(14.dp))
+                  .background(NeonPurple.copy(alpha = 0.25f))
+                  .border(1.dp, NeonPurple.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                  .clickable(onClick = onLockAppNow)
+                  .padding(horizontal = 14.dp)
+                  .testTag("profile_lock_now_button"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "🔒 Lock",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = Color.White,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
             }
           }
         }

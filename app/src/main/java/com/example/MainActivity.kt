@@ -1,10 +1,10 @@
 package com.example
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -83,9 +83,13 @@ import com.example.data.engine.WebRtcVoiceAudioEngine
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.signOut
 import com.example.data.model.VoiceRoom
+import com.example.security.AppLockConfig
+import com.example.security.AppLockManager
 import com.example.ui.components.FloatingMiniPlayer
 import com.example.ui.components.GlassSurfaceBox
 import com.example.ui.screens.AdminCoinDeskSheet
+import com.example.ui.screens.AppLockScreen
+import com.example.ui.screens.AppLockSettingsSheet
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BuyCoinsSheet
 import com.example.ui.screens.CreateRoomSheet
@@ -114,7 +118,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge(
@@ -165,6 +169,10 @@ fun OyeVibeRoot() {
       },
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val appLockManager = remember(context) { AppLockManager(context) }
+    var appLockConfig by remember(user.uid) { mutableStateOf(appLockManager.getConfig(user.uid)) }
+    var isAppUnlocked by remember(user.uid) { mutableStateOf(!appLockConfig.isEnabled) }
+    var showAppLockSettingsSheet by remember(user.uid) { mutableStateOf(false) }
 
     val performSignOut: () -> Unit = {
       signOut(
@@ -173,82 +181,123 @@ fun OyeVibeRoot() {
       )
     }
 
-    when (val accState = state.accountState) {
-      UserAccountLoadState.Loading -> {
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .background(
-              Brush.verticalGradient(
-                colors = listOf(Color(0xFF130D2B), VoidObsidian, Color(0xFF0B0819))
-              )
-            ),
-          contentAlignment = Alignment.Center,
-        ) {
-          Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+    if (!isAppUnlocked && appLockConfig.isEnabled) {
+      AppLockScreen(
+        userId = user.uid,
+        userEmail = user.email,
+        userDisplayName = user.displayName,
+        appLockManager = appLockManager,
+        onUnlocked = {
+          appLockConfig = appLockManager.getConfig(user.uid)
+          isAppUnlocked = true
+        },
+        onSignOut = performSignOut,
+      )
+    } else {
+      when (val accState = state.accountState) {
+        UserAccountLoadState.Loading -> {
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .background(
+                Brush.verticalGradient(
+                  colors = listOf(Color(0xFF130D2B), VoidObsidian, Color(0xFF0B0819))
+                )
+              ),
+            contentAlignment = Alignment.Center,
           ) {
-            CircularProgressIndicator(color = CyberCyan)
-            Text(
-              text = "Syncing your OyeVibe account...",
-              style = MaterialTheme.typography.bodyMedium,
-              color = TextSecondary,
-            )
-          }
-        }
-      }
-
-      UserAccountLoadState.NeedsOnboarding -> {
-        OnboardingProfileScreen(
-          suggestedName = user.displayName ?: "",
-          isSubmitting = state.isCreatingAccount,
-          errorMessage = state.onboardingError,
-          onCreateAccount = viewModel::createNewUserAccount,
-          onSignOut = performSignOut,
-        )
-      }
-
-      is UserAccountLoadState.Error -> {
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .background(VoidObsidian)
-            .padding(24.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          GlassSurfaceBox(modifier = Modifier.widthIn(max = 420.dp)) {
             Column(
-              modifier = Modifier.padding(24.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(12.dp),
+              verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+              CircularProgressIndicator(color = CyberCyan)
               Text(
-                text = "Could not load account",
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
-              )
-              Text(
-                text = accState.message,
+                text = "Syncing your OyeVibe account...",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
-                textAlign = TextAlign.Center,
               )
-              Button(
-                onClick = performSignOut,
-                colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+            }
+          }
+        }
+
+        UserAccountLoadState.NeedsOnboarding -> {
+          OnboardingProfileScreen(
+            suggestedName = user.displayName ?: "",
+            isSubmitting = state.isCreatingAccount,
+            errorMessage = state.onboardingError,
+            onCreateAccount = viewModel::createNewUserAccount,
+            onSignOut = performSignOut,
+          )
+        }
+
+        is UserAccountLoadState.Error -> {
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .background(VoidObsidian)
+              .padding(24.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            GlassSurfaceBox(modifier = Modifier.widthIn(max = 420.dp)) {
+              Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
               ) {
-                Text("Switch Account", color = Color.White)
+                Text(
+                  text = "Could not load account",
+                  style = MaterialTheme.typography.titleLarge,
+                  color = TextPrimary,
+                )
+                Text(
+                  text = accState.message,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = TextSecondary,
+                  textAlign = TextAlign.Center,
+                )
+                Button(
+                  onClick = performSignOut,
+                  colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+                ) {
+                  Text("Switch Account", color = Color.White)
+                }
               }
             }
           }
         }
+
+        is UserAccountLoadState.Ready -> {
+          OyeVibeAppContent(
+            viewModel = viewModel,
+            appLockConfig = appLockConfig,
+            onOpenAppLockSettings = { showAppLockSettingsSheet = true },
+            onLockAppNow = {
+              appLockConfig = appLockManager.getConfig(user.uid)
+              if (appLockConfig.isEnabled) {
+                isAppUnlocked = false
+              }
+            },
+            onSignOut = performSignOut,
+          )
+        }
       }
 
-      is UserAccountLoadState.Ready -> {
-        OyeVibeAppContent(
-          viewModel = viewModel,
-          onSignOut = performSignOut,
+      if (showAppLockSettingsSheet) {
+        AppLockSettingsSheet(
+          userId = user.uid,
+          userEmail = user.email,
+          appLockManager = appLockManager,
+          onLockUpdated = {
+            appLockConfig = appLockManager.getConfig(user.uid)
+          },
+          onLockNow = {
+            appLockConfig = appLockManager.getConfig(user.uid)
+            if (appLockConfig.isEnabled) {
+              isAppUnlocked = false
+            }
+          },
+          onShowToast = viewModel::showToast,
+          onDismiss = { showAppLockSettingsSheet = false },
         )
       }
     }
@@ -258,6 +307,9 @@ fun OyeVibeRoot() {
 @Composable
 fun OyeVibeAppContent(
   viewModel: OyeVibeViewModel,
+  appLockConfig: AppLockConfig,
+  onOpenAppLockSettings: () -> Unit,
+  onLockAppNow: () -> Unit,
   onSignOut: () -> Unit,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -337,9 +389,13 @@ fun OyeVibeAppContent(
             )
             MainNavTab.PROFILE -> ProfileScreen(
               state = state,
+              appLockConfig = appLockConfig,
               onUpdateProfile = viewModel::updateProfile,
-              onOpenBuyCoins = viewModel::openBuyCoinsSheet,
+              onOpenBuyCoins = { viewModel.openBuyCoinsSheet() },
+              onOpenWithdraw = viewModel::openWithdrawSheet,
               onOpenAdminDesk = viewModel::openAdminDeskSheet,
+              onOpenAppLockSettings = onOpenAppLockSettings,
+              onLockAppNow = onLockAppNow,
               onOpenCreateRoom = viewModel::openCreateRoomModal,
               onShowToast = viewModel::showToast,
               onSignOut = onSignOut,
@@ -438,11 +494,13 @@ fun OyeVibeAppContent(
       )
     }
 
-    // Buy Coins via JazzCash / EasyPaisa
+    // Buy Coins & Withdraw Cash via JazzCash / EasyPaisa
     if (state.showBuyCoinsSheet) {
       BuyCoinsSheet(
         state = state,
+        onSelectWalletTab = viewModel::selectWalletSheetTab,
         onSubmitDeposit = viewModel::submitDepositRequest,
+        onSubmitWithdraw = viewModel::submitWithdrawRequest,
         onDismiss = viewModel::closeBuyCoinsSheet,
       )
     }
@@ -453,6 +511,7 @@ fun OyeVibeAppContent(
         state = state,
         onSaveDepositConfig = viewModel::saveDepositConfig,
         onReviewDeposit = viewModel::reviewDepositRequest,
+        onReviewWithdraw = viewModel::reviewWithdrawRequest,
         onDismiss = viewModel::closeAdminDeskSheet,
       )
     }

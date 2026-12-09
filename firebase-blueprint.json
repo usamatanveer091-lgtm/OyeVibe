@@ -163,6 +163,30 @@
         "senderPhone", "transactionId", "status", "createdAt", "updatedAt"
       ]
     },
+    "WithdrawRequestDoc": {
+      "title": "WithdrawRequestDoc",
+      "description": "User payout withdrawal request via JazzCash or EasyPaisa pending admin payout verification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userHandle": { "type": "string" },
+        "method": { "type": "string", "enum": ["JAZZCASH", "EASYPAISA"] },
+        "currencyType": { "type": "string", "enum": ["COINS", "DIAMONDS"] },
+        "amount": { "type": "integer" },
+        "pkrAmount": { "type": "integer" },
+        "accountTitle": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "userName", "userHandle", "method", "currencyType", "amount", "pkrAmount",
+        "accountTitle", "accountNumber", "status", "createdAt", "updatedAt"
+      ]
+    },
     "DirectChatThread": {
       "title": "DirectChatThread",
       "description": "Private 1-on-1 direct chat thread between two OyeVibe friends.",
@@ -261,6 +285,10 @@
     "/deposit_requests/{requestId}": {
       "schema": { "$ref": "#/entities/DepositRequestDoc" },
       "description": "User coin purchase requests awaiting admin approval."
+    },
+    "/withdraw_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/WithdrawRequestDoc" },
+      "description": "User JazzCash and EasyPaisa withdrawal requests awaiting admin payout."
     },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/DirectChatThread" },

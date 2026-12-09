@@ -147,6 +147,7 @@ test("Unauthenticated users cannot read or write users, public_profiles, rooms, 
   await assertFails(unauth.collection("rooms").where("active", "==", true).get());
   await assertFails(unauth.collection("app_config").doc("deposit_methods").get());
   await assertFails(unauth.collection("deposit_requests").where("userId", "==", ALICE_UID).get());
+  await assertFails(unauth.collection("withdraw_requests").where("userId", "==", ALICE_UID).get());
 });
 
 test("User account creation forbids free coin minting and enforces owner isolation", async () => {
@@ -571,6 +572,137 @@ test("WebRTC voice_peers & voice_signals signaling enforces participant isolatio
   await assertSucceeds(
     bobDb.collection("rooms").doc("room_voice").collection("voice_peers").doc(BOB_UID).delete()
   );
+});
+
+test("JazzCash / EasyPaisa withdraw flow: balance deduction, forged PKR denial, admin payout & refund", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const spoofedAdminDb = testEnv.authenticatedContext("spoof_w", {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const now = new Date(Date.now() - 1000);
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+  // Admin credits 1000 Diamonds and 3000 Coins to Alice
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      diamondsBalance: 1000,
+      coinsBalance: 3000,
+      updatedAt: now,
+    })
+  );
+
+  const validDiamondWithdraw = {
+    userId: ALICE_UID,
+    userName: "Alice Vibe",
+    userHandle: "@alicevibe",
+    method: "JAZZCASH",
+    currencyType: "DIAMONDS",
+    amount: 500,
+    pkrAmount: 360,
+    accountTitle: "Alice Khan",
+    accountNumber: "03001234567",
+    status: "PENDING",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Rejects forged inflated PKR amount
+  await assertFails(
+    aliceDb.collection("withdraw_requests").doc("wd_forged").set({
+      ...validDiamondWithdraw,
+      pkrAmount: 50000,
+    })
+  );
+
+  // Rejects self-approved withdraw creation
+  await assertFails(
+    aliceDb.collection("withdraw_requests").doc("wd_self").set({
+      ...validDiamondWithdraw,
+      status: "APPROVED",
+    })
+  );
+
+  // Atomic batch: Alice deducts 500 Diamonds and creates PENDING JazzCash withdraw
+  const submitBatch = aliceDb.batch();
+  submitBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    diamondsBalance: 500,
+    updatedAt: now,
+  });
+  submitBatch.set(aliceDb.collection("withdraw_requests").doc("wd_1"), validDiamondWithdraw);
+  await assertSucceeds(submitBatch.commit());
+
+  // Bob cannot read or approve Alice's withdraw request; spoofed admin cannot approve
+  await assertFails(bobDb.collection("withdraw_requests").doc("wd_1").get());
+  await assertFails(
+    bobDb.collection("withdraw_requests").doc("wd_1").update({
+      status: "APPROVED",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    spoofedAdminDb.collection("withdraw_requests").doc("wd_1").update({
+      status: "APPROVED",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Admin marks wd_1 as APPROVED (Paid)
+  await assertSucceeds(adminDb.collection("withdraw_requests").get());
+  await assertSucceeds(
+    adminDb.collection("withdraw_requests").doc("wd_1").update({
+      status: "APPROVED",
+      adminNote: "Paid JazzCash TID 778899",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Terminal state lock: Admin cannot flip APPROVED withdraw back to REJECTED
+  await assertFails(
+    adminDb.collection("withdraw_requests").doc("wd_1").update({
+      status: "REJECTED",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Alice submits a second EasyPaisa Coins withdraw; Admin rejects & refunds Coins atomically
+  const coinsWithdrawBatch = aliceDb.batch();
+  coinsWithdrawBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coinsBalance: 1500,
+    updatedAt: new Date(Date.now() - 150),
+  });
+  coinsWithdrawBatch.set(aliceDb.collection("withdraw_requests").doc("wd_2"), {
+    userId: ALICE_UID,
+    userName: "Alice Vibe",
+    userHandle: "@alicevibe",
+    method: "EASYPAISA",
+    currencyType: "COINS",
+    amount: 1500,
+    pkrAmount: 225,
+    accountTitle: "Alice Khan",
+    accountNumber: "03451234567",
+    status: "PENDING",
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assertSucceeds(coinsWithdrawBatch.commit());
+
+  const rejectBatch = adminDb.batch();
+  rejectBatch.update(adminDb.collection("withdraw_requests").doc("wd_2"), {
+    status: "REJECTED",
+    adminNote: "Invalid EasyPaisa number - Coins refunded",
+    updatedAt: new Date(Date.now() - 50),
+  });
+  rejectBatch.update(adminDb.collection("users").doc(ALICE_UID), {
+    coinsBalance: 3000,
+    updatedAt: new Date(Date.now() - 50),
+  });
+  await assertSucceeds(rejectBatch.commit());
 });
 
 

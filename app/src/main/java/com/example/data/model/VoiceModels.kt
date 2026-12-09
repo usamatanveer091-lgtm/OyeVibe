@@ -204,6 +204,48 @@ data class DepositRequest(
   val createdAtMs: Long = System.currentTimeMillis(),
 )
 
+enum class WalletSheetTab(val label: String) {
+  DEPOSIT("💳 Deposit (Buy)"),
+  WITHDRAW("💸 Withdraw Cash"),
+}
+
+enum class WithdrawStatus(val label: String) {
+  PENDING("Pending Payout"),
+  APPROVED("Paid"),
+  REJECTED("Rejected & Refunded"),
+}
+
+data class WithdrawPreset(
+  val id: String,
+  val amount: Int,
+  val pkrAmount: Int,
+  val currency: DepositCurrency,
+)
+
+data class WithdrawRequest(
+  val id: String,
+  val userId: String,
+  val userName: String,
+  val userHandle: String,
+  val method: PaymentMethod,
+  val currency: DepositCurrency = DepositCurrency.DIAMONDS,
+  val amount: Int,
+  val pkrAmount: Int,
+  val accountTitle: String,
+  val accountNumber: String,
+  val status: WithdrawStatus,
+  val adminNote: String? = null,
+  val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+fun calculateWithdrawPkr(amount: Int, currency: DepositCurrency): Int {
+  if (amount <= 0) return 0
+  return when (currency) {
+    DepositCurrency.DIAMONDS -> (amount * 72) / 100
+    DepositCurrency.COINS -> (amount * 15) / 100
+  }
+}
+
 data class DirectChatThread(
   val chatId: String,
   val friendId: String,
