@@ -88,7 +88,7 @@ service cloud.firestore {
              data.wallpaperId is string && data.wallpaperId in ['neon_lounge', 'lofi_chill', 'gaming_arena', 'poetry_starlight'] &&
              data.announcement is string && data.announcement.size() <= 160 &&
              data.privateRoom is bool &&
-             (!('passcode' in data) || (data.passcode is string && data.passcode.size() <= 12)) &&
+             (!('passcode' in data) || (data.passcode is string && data.passcode.size() <= 64)) &&
              data.active is bool &&
              data.listenerCount is int && data.listenerCount >= 0 &&
              data.seats is list && data.seats.size() == 9 && (data.seats.size() == 0 || data.seats[0] is map) &&

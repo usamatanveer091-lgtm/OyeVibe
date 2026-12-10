@@ -405,6 +405,23 @@ test("Rooms lifecycle, atomic batch room creation, participant seat join, and ro
       updatedAt: new Date(Date.now() - 100),
     })
   );
+
+  // Private room supports 64-char SHA-256 hashed passcode (never plaintext) and rejects oversized passcodes
+  const hashedPasscode = "a".repeat(64);
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_private_1").set({
+      ...validRoomPayload(ALICE_UID),
+      privateRoom: true,
+      passcode: hashedPasscode,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("rooms").doc("room_private_bad").set({
+      ...validRoomPayload(ALICE_UID),
+      privateRoom: true,
+      passcode: "a".repeat(65),
+    })
+  );
 });
 
 test("Friends 1-on-1 Direct Chat enforces participant-only read/write isolation", async () => {

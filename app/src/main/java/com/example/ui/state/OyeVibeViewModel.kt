@@ -122,10 +122,13 @@ data class OyeVibeUiState(
   val hasMicPermission: Boolean = false,
   val voiceStatusMessage: String = "Voice Ready",
   val localAudioLevel: Float = 0f,
+  val activeRoomSnapshot: VoiceRoom? = null,
 ) {
 
   val activeRoom: VoiceRoom?
-    get() = rooms.firstOrNull { it.id == activeRoomId }?.copy(messages = activeRoomMessages)
+    get() = (activeRoomSnapshot?.takeIf { it.id == activeRoomId }
+      ?: rooms.firstOrNull { it.id == activeRoomId })
+      ?.copy(messages = activeRoomMessages)
 
   val currentUserSeatNumber: Int?
     get() = activeRoom?.seats?.firstOrNull { it.occupant?.id == currentUser.id }?.seatNumber
@@ -169,6 +172,7 @@ class OyeVibeViewModel(
   )
   val uiState: StateFlow<OyeVibeUiState> = _uiState.asStateFlow()
 
+  private var activeRoomListenerJob: Job? = null
   private var messagesListenerJob: Job? = null
   private var directMessagesListenerJob: Job? = null
   private var celebrationJob: Job? = null
@@ -238,29 +242,8 @@ class OyeVibeViewModel(
           showToast(unwrapFirestoreMessage(error, "Unable to sync live rooms"))
         }
         .collect { rooms ->
-          val prevState = _uiState.value
-          val activeRoomId = prevState.activeRoomId
-          val matchedRoom = if (activeRoomId != null) rooms.firstOrNull { it.id == activeRoomId } else null
-          if (activeRoomId != null && matchedRoom == null) {
-            viewModelScope.launch { audioEngine.leaveChannel() }
-          } else if (matchedRoom != null) {
-            val mySeat = matchedRoom.seats.firstOrNull { it.occupant?.id == currentUserId }
-            val wasSeated = prevState.currentUserSeatNumber != null
-            if (wasSeated && mySeat == null) {
-              viewModelScope.launch { audioEngine.switchSeat(null) }
-            } else if (mySeat != null && mySeat.isMuted && !prevState.localMicMuted) {
-              viewModelScope.launch { audioEngine.setLocalMicMuted(true) }
-            }
-          }
           _uiState.update { state ->
-            val stillExists = state.activeRoomId == null || rooms.any { it.id == state.activeRoomId }
-            val updatedMySeat = matchedRoom?.seats?.firstOrNull { it.occupant?.id == currentUserId }
-            state.copy(
-              rooms = rooms,
-              activeRoomId = if (stillExists) state.activeRoomId else null,
-              isRoomMinimized = if (stillExists) state.isRoomMinimized else false,
-              localMicMuted = if (!stillExists || updatedMySeat == null) true else if (updatedMySeat.isMuted) true else state.localMicMuted,
-            )
+            state.copy(rooms = rooms)
           }
         }
     }
@@ -279,7 +262,7 @@ class OyeVibeViewModel(
                 creators = creators,
                 tab = state.leaderboardTab,
                 period = state.leaderboardPeriod,
-              ),
+              ).take(50),
             )
           }
         }
@@ -425,7 +408,7 @@ class OyeVibeViewModel(
 
   fun submitRoomPassword(input: String) {
     val room = _uiState.value.passwordPromptRoom ?: return
-    if (input.trim() == room.password) {
+    if (repository.verifyRoomPasscode(room, input)) {
       _uiState.update { it.copy(passwordPromptRoom = null, passwordError = null) }
       enterRoom(room)
     } else {
@@ -453,13 +436,56 @@ class OyeVibeViewModel(
       _uiState.update {
         it.copy(
           activeRoomId = room.id,
+          activeRoomSnapshot = room,
           activeRoomMessages = emptyList(),
           isRoomMinimized = false,
           localMicMuted = true,
           floatingReactions = emptyList(),
         )
       }
+      observeActiveRoomDocument(room.id)
       observeMessagesForRoom(room.id)
+    }
+  }
+
+  private fun observeActiveRoomDocument(roomId: String) {
+    activeRoomListenerJob?.cancel()
+    activeRoomListenerJob = viewModelScope.launch {
+      repository.observeRoom(roomId, currentUserId)
+        .catch { error ->
+          if (error is CancellationException) throw error
+        }
+        .collect { liveRoom ->
+          if (_uiState.value.activeRoomId != roomId) return@collect
+          if (liveRoom == null) {
+            audioEngine.leaveChannel()
+            _uiState.update {
+              it.copy(
+                activeRoomId = null,
+                activeRoomSnapshot = null,
+                activeRoomMessages = emptyList(),
+                isRoomMinimized = false,
+                localMicMuted = true,
+              )
+            }
+          } else {
+            val mySeat = liveRoom.seats.firstOrNull { it.occupant?.id == currentUserId }
+            val prevState = _uiState.value
+            if (prevState.currentUserSeatNumber != null && mySeat == null) {
+              audioEngine.switchSeat(null)
+            } else if (mySeat != null && mySeat.isMuted && !prevState.localMicMuted) {
+              audioEngine.setLocalMicMuted(true)
+            }
+            _uiState.update { state ->
+              if (state.activeRoomId == roomId) {
+                state.copy(
+                  activeRoomSnapshot = liveRoom,
+                  localMicMuted = if (mySeat == null || mySeat.isMuted) true else state.localMicMuted,
+                )
+              } else state
+            }
+          }
+        }
     }
   }
 
@@ -476,6 +502,9 @@ class OyeVibeViewModel(
           val activeMatch = _uiState.value.activeRoomId == roomId
           if (!activeMatch) return@collect
 
+          if (seenGiftMessageIds.size > 400) {
+            seenGiftMessageIds.clear()
+          }
           if (syncedGiftHistoryRoomId != roomId) {
             syncedGiftHistoryRoomId = roomId
             messages.filter { it.type == MessageType.GIFT }
@@ -533,6 +562,7 @@ class OyeVibeViewModel(
   fun leaveActiveRoom() {
     val room = _uiState.value.activeRoom ?: return
     val me = _uiState.value.currentUser
+    activeRoomListenerJob?.cancel()
     messagesListenerJob?.cancel()
     syncedGiftHistoryRoomId = null
     seenGiftMessageIds.clear()
@@ -542,6 +572,7 @@ class OyeVibeViewModel(
       _uiState.update {
         it.copy(
           activeRoomId = null,
+          activeRoomSnapshot = null,
           activeRoomMessages = emptyList(),
           isRoomMinimized = false,
           localMicMuted = true,
@@ -581,11 +612,13 @@ class OyeVibeViewModel(
           it.copy(
             showCreateRoomModal = false,
             activeRoomId = newRoomId,
+            activeRoomSnapshot = null,
             activeRoomMessages = emptyList(),
             isRoomMinimized = false,
             localMicMuted = true,
           )
         }
+        observeActiveRoomDocument(newRoomId)
         observeMessagesForRoom(newRoomId)
         showToast("Room LIVE! Tap Mic 🎙️ button to turn on your voice.")
       }.onFailure { err ->

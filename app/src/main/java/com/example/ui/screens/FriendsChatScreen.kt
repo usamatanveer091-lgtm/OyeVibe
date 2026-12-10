@@ -121,7 +121,7 @@ fun FriendsChatScreen(
     modifier = modifier
       .fillMaxSize()
       .testTag("friends_chat_list_screen"),
-    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
+    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     item {
@@ -387,7 +387,7 @@ private fun DirectChatConversationView(
     modifier = modifier
       .fillMaxSize()
       .imePadding()
-      .padding(bottom = 86.dp)
+      .padding(bottom = 8.dp)
       .testTag("direct_chat_conversation"),
   ) {
     // Conversation Header
@@ -534,11 +534,11 @@ private fun DirectChatConversationView(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 8.dp)
+        .padding(horizontal = 12.dp, vertical = 6.dp)
         .clip(RoundedCornerShape(50))
         .background(DeepSpaceSurface)
-        .border(1.dp, GlassBorder.copy(alpha = 0.4f), RoundedCornerShape(50))
-        .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        .border(1.2.dp, CyberCyan.copy(alpha = 0.45f), RoundedCornerShape(50))
+        .padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Box(modifier = Modifier.weight(1f)) {

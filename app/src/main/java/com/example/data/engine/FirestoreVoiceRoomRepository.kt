@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
 import java.util.UUID
 
 sealed interface UserAccountLoadState {
@@ -73,6 +74,41 @@ class FirestoreVoiceRoomRepository(
 
   companion object {
     const val ADMIN_EMAIL = "tigergrajpoot7866@gmail.com"
+    private const val MAX_ROOMS_FEED = 60L
+    private const val MAX_ROOM_MESSAGES = 80L
+    private const val MAX_PUBLIC_CREATORS = 100L
+    private const val MAX_FOLLOWING = 500L
+    private const val MAX_MY_REQUESTS = 40L
+    private const val MAX_ADMIN_QUEUE = 100L
+    private const val MAX_DIRECT_CHATS = 50L
+    private const val MAX_DIRECT_MESSAGES = 100L
+  }
+
+  private fun newestFirstId(prefix: String): String {
+    val invertedTs = (9_999_999_999_999L - System.currentTimeMillis())
+      .coerceAtLeast(0L)
+      .toString()
+      .padStart(13, '0')
+    val rand = UUID.randomUUID().toString().replace("-", "").take(10)
+    return "${prefix}_${invertedTs}_$rand"
+  }
+
+  private fun hashRoomPasscode(roomId: String, rawPasscode: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+      .digest("$roomId:${rawPasscode.trim()}".toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+  }
+
+  fun verifyRoomPasscode(room: VoiceRoom, candidate: String): Boolean {
+    val stored = room.password ?: return true
+    val cleanCandidate = candidate.trim()
+    if (cleanCandidate.isEmpty()) return false
+    return if (stored.length == 64 && stored.all { it in '0'..'9' || it in 'a'..'f' }) {
+      val actual = hashRoomPasscode(room.id, cleanCandidate)
+      stored.equals(actual, ignoreCase = true)
+    } else {
+      cleanCandidate == stored
+    }
   }
 
   fun isCurrentUserAdmin(): Boolean {
@@ -127,6 +163,7 @@ class FirestoreVoiceRoomRepository(
     emitAll(
       db.collection(path)
         .whereEqualTo("active", true)
+        .limit(MAX_ROOMS_FEED)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.mapNotNull { doc ->
@@ -147,6 +184,33 @@ class FirestoreVoiceRoomRepository(
     )
   }
 
+  fun observeRoom(roomId: String, currentUserId: String): Flow<VoiceRoom?> = flow {
+    if (roomId.isBlank() || currentUserId.isBlank()) {
+      emit(null)
+      return@flow
+    }
+    val path = "rooms/$roomId"
+    emitAll(
+      db.collection("rooms").document(roomId)
+        .snapshots()
+        .map { doc ->
+          if (!doc.exists() || doc.getBoolean("active") != true) null
+          else mapToVoiceRoom(doc)
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == currentUserId) {
+            handleFirestoreError(exceptionToLog, OperationType.GET, path)
+          }
+          throw error
+        }
+    )
+  }
+
   fun observeRoomMessages(roomId: String, currentUserId: String): Flow<List<RoomMessage>> = flow {
     if (roomId.isBlank() || currentUserId.isBlank()) {
       emit(emptyList())
@@ -156,6 +220,7 @@ class FirestoreVoiceRoomRepository(
     emitAll(
       db.collection("rooms").document(roomId).collection("messages")
         .whereEqualTo("roomActive", true)
+        .limit(MAX_ROOM_MESSAGES)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.map { doc ->
@@ -198,6 +263,7 @@ class FirestoreVoiceRoomRepository(
     emitAll(
       db.collection(path)
         .whereEqualTo("publicVisible", true)
+        .limit(MAX_PUBLIC_CREATORS)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.map { doc ->
@@ -245,6 +311,7 @@ class FirestoreVoiceRoomRepository(
     val path = "users/$userId/following"
     emitAll(
       db.collection("users").document(userId).collection("following")
+        .limit(MAX_FOLLOWING)
         .snapshots()
         .map { snapshot -> snapshot.documents.map { it.id }.toSet() }
         .catch { error ->
@@ -453,6 +520,7 @@ class FirestoreVoiceRoomRepository(
     emitAll(
       db.collection(path)
         .whereEqualTo("userId", userId)
+        .limit(MAX_MY_REQUESTS)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.mapNotNull(::mapToDepositRequest)
@@ -480,6 +548,7 @@ class FirestoreVoiceRoomRepository(
     val path = "deposit_requests"
     emitAll(
       db.collection(path)
+        .limit(MAX_ADMIN_QUEUE)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.mapNotNull(::mapToDepositRequest)
@@ -517,7 +586,7 @@ class FirestoreVoiceRoomRepository(
     if (cleanTid.length < 4) {
       return Result.failure(IllegalArgumentException("Enter a valid Transaction ID / TID (at least 4 characters)."))
     }
-    val reqId = "dep_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    val reqId = newestFirstId("dep")
     val docPath = "deposit_requests/$reqId"
     return try {
       val uid = requireUserId()
@@ -640,6 +709,7 @@ class FirestoreVoiceRoomRepository(
     emitAll(
       db.collection(path)
         .whereEqualTo("userId", userId)
+        .limit(MAX_MY_REQUESTS)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.mapNotNull(::mapToWithdrawRequest)
@@ -667,6 +737,7 @@ class FirestoreVoiceRoomRepository(
     val path = "withdraw_requests"
     emitAll(
       db.collection(path)
+        .limit(MAX_ADMIN_QUEUE)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.mapNotNull(::mapToWithdrawRequest)
@@ -713,7 +784,7 @@ class FirestoreVoiceRoomRepository(
     if (pkrAmount < 50) {
       return Result.failure(IllegalArgumentException("Minimum payout is Rs. 50."))
     }
-    val reqId = "wd_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    val reqId = newestFirstId("wd")
     val docPath = "withdraw_requests/$reqId"
     return try {
       val uid = requireUserId()
@@ -873,7 +944,10 @@ class FirestoreVoiceRoomRepository(
         }
       }
 
-      val cleanPasscode = if (isPrivate) password.trim().take(12).ifEmpty { "1234" } else null
+      val cleanPasscode = if (isPrivate) {
+        val rawPass = password.trim().take(12).ifEmpty { "1234" }
+        hashRoomPasscode(roomId, rawPass)
+      } else null
       val payload = mapOf(
         "hostId" to uid,
         "hostName" to host.name.take(30),
@@ -898,7 +972,7 @@ class FirestoreVoiceRoomRepository(
         "updatedAt" to FieldValue.serverTimestamp(),
       ).filterValues { it != null } as Map<String, Any>
 
-      val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+      val msgId = newestFirstId("m")
       val sysMsg = mapOf(
         "roomId" to roomId,
         "roomActive" to true,
@@ -956,7 +1030,7 @@ class FirestoreVoiceRoomRepository(
       )
 
       if (!isHost) {
-        val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        val msgId = newestFirstId("m")
         batch.set(
           db.collection("rooms").document(room.id).collection("messages").document(msgId),
           mapOf(
@@ -1041,7 +1115,7 @@ class FirestoreVoiceRoomRepository(
       )
       if (systemAnnouncement != null) {
         val (sender, text) = systemAnnouncement
-        val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        val msgId = newestFirstId("m")
         batch.set(
           db.collection("rooms").document(roomId).collection("messages").document(msgId),
           mapOf(
@@ -1091,7 +1165,7 @@ class FirestoreVoiceRoomRepository(
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       )
-      val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+      val msgId = newestFirstId("m")
       val sysText = if (platform == WatchPlatform.NONE) {
         "${user.name} ended Watch Party"
       } else {
@@ -1133,6 +1207,7 @@ class FirestoreVoiceRoomRepository(
     emitAll(
       db.collection(path)
         .whereArrayContains("participants", userId)
+        .limit(MAX_DIRECT_CHATS)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.mapNotNull { doc ->
@@ -1180,6 +1255,7 @@ class FirestoreVoiceRoomRepository(
     emitAll(
       db.collection("chats").document(chatId).collection("messages")
         .whereArrayContains("participants", currentUserId)
+        .limit(MAX_DIRECT_MESSAGES)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.map { doc ->
@@ -1229,7 +1305,7 @@ class FirestoreVoiceRoomRepository(
       val isMeUser1 = participants[0] == uid
       val chatRef = db.collection("chats").document(chatId)
       val existingChat = chatRef.get().await()
-      val msgId = "dm_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+      val msgId = newestFirstId("dm")
       val batch = db.batch()
       val preview = clean.take(240)
       if (!existingChat.exists()) {
@@ -1310,7 +1386,7 @@ class FirestoreVoiceRoomRepository(
   ): Result<Unit> {
     val clean = text.trim().take(240)
     if (clean.isEmpty()) return Result.success(Unit)
-    val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+    val msgId = newestFirstId("m")
     val docPath = "rooms/$roomId/messages/$msgId"
 
     return try {
@@ -1341,7 +1417,7 @@ class FirestoreVoiceRoomRepository(
     sender: UserProfile,
     recipient: UserProfile,
     gift: VirtualGift,
-    msgId: String = "gift_${UUID.randomUUID().toString().replace("-", "").take(14)}",
+    msgId: String = newestFirstId("m"),
   ): Result<Unit> {
     val docPath = "rooms/$roomId/messages/$msgId"
 

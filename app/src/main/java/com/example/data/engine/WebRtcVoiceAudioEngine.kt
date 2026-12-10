@@ -419,6 +419,7 @@ class WebRtcVoiceAudioEngine(
       .document(roomId)
       .collection("voice_peers")
       .whereEqualTo("roomActive", true)
+      .limit(MAX_VOICE_PEERS_QUERY)
       .addSnapshotListener { snapshot, error ->
         if (error != null) {
           Log.w(TAG, "voice_peers listen error: ${error.message}")
@@ -444,6 +445,7 @@ class WebRtcVoiceAudioEngine(
       .document(roomId)
       .collection("voice_signals")
       .whereEqualTo("toUid", currentUserId)
+      .limit(MAX_VOICE_SIGNALS_QUERY)
       .addSnapshotListener { snapshot, error ->
         if (error != null) {
           Log.w(TAG, "voice_signals listen error: ${error.message}")
@@ -451,6 +453,9 @@ class WebRtcVoiceAudioEngine(
         }
         if (activeRoomId != roomId || snapshot == null) return@addSnapshotListener
 
+        if (processedSignalIds.size > 600) {
+          processedSignalIds.clear()
+        }
         for (doc in snapshot.documents) {
           if (!processedSignalIds.add(doc.id)) continue
           val fromUid = doc.getString("fromUid") ?: continue
@@ -525,9 +530,11 @@ class WebRtcVoiceAudioEngine(
     remoteJoinedAtMs: Long,
   ): PeerSession? {
     peerSessions[remoteUid]?.let { return it }
+    if (peerSessions.size >= MAX_PEER_CONNECTIONS) return null
 
     return withContext(Dispatchers.Main) {
       peerSessions[remoteUid]?.let { return@withContext it }
+      if (peerSessions.size >= MAX_PEER_CONNECTIONS) return@withContext null
       ensureFactoryReady()
       val factory = peerConnectionFactory ?: return@withContext null
 
@@ -1018,6 +1025,9 @@ class WebRtcVoiceAudioEngine(
 
   companion object {
     private const val TAG = "WebRtcVoiceAudioEngine"
+    private const val MAX_PEER_CONNECTIONS = 16
+    private const val MAX_VOICE_PEERS_QUERY = 25L
+    private const val MAX_VOICE_SIGNALS_QUERY = 60L
     private val initLock = Any()
 
     @Volatile

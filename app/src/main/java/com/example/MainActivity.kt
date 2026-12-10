@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -343,16 +344,50 @@ fun OyeVibeAppContent(
       containerColor = Color.Transparent,
       contentWindowInsets = WindowInsets(0, 0, 0, 0),
       snackbarHost = {
-        SnackbarHost(
-          hostState = snackbarHostState,
-          modifier = Modifier.navigationBarsPadding(),
-        )
+        SnackbarHost(hostState = snackbarHostState)
       },
-    ) { _ ->
+      bottomBar = {
+        Box(
+          modifier = Modifier.fillMaxWidth(),
+          contentAlignment = Alignment.BottomCenter,
+        ) {
+          Column(
+            modifier = Modifier
+              .widthIn(max = 720.dp)
+              .fillMaxWidth(),
+          ) {
+            AnimatedVisibility(
+              visible = activeRoom != null && state.isRoomMinimized,
+              enter = fadeIn() + slideInVertically { it },
+              exit = fadeOut() + slideOutVertically { it },
+            ) {
+              if (activeRoom != null) {
+                FloatingMiniPlayer(
+                  room = activeRoom,
+                  isMicMuted = state.localMicMuted,
+                  isSeated = state.currentUserSeatNumber != null,
+                  onExpand = viewModel::expandActiveRoom,
+                  onToggleMic = viewModel::toggleLocalMic,
+                  onLeave = viewModel::leaveActiveRoom,
+                )
+              }
+            }
+
+            OyeVibeBottomNavBar(
+              selectedTab = state.selectedTab,
+              onSelectTab = viewModel::selectTab,
+              onCreateRoomClick = viewModel::openCreateRoomModal,
+            )
+          }
+        }
+      },
+    ) { innerPadding ->
       Box(
         modifier = Modifier
           .fillMaxSize()
-          .statusBarsPadding(),
+          .statusBarsPadding()
+          .padding(bottom = innerPadding.calculateBottomPadding())
+          .consumeWindowInsets(innerPadding),
         contentAlignment = Alignment.TopCenter,
       ) {
         AnimatedContent(
@@ -401,37 +436,6 @@ fun OyeVibeAppContent(
               onSignOut = onSignOut,
             )
           }
-        }
-
-        // Bottom Bar + Floating Mini Player Stack
-        Column(
-          modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .widthIn(max = 720.dp)
-            .fillMaxWidth(),
-        ) {
-          AnimatedVisibility(
-            visible = activeRoom != null && state.isRoomMinimized,
-            enter = fadeIn() + slideInVertically { it },
-            exit = fadeOut() + slideOutVertically { it },
-          ) {
-            if (activeRoom != null) {
-              FloatingMiniPlayer(
-                room = activeRoom,
-                isMicMuted = state.localMicMuted,
-                isSeated = state.currentUserSeatNumber != null,
-                onExpand = viewModel::expandActiveRoom,
-                onToggleMic = viewModel::toggleLocalMic,
-                onLeave = viewModel::leaveActiveRoom,
-              )
-            }
-          }
-
-          OyeVibeBottomNavBar(
-            selectedTab = state.selectedTab,
-            onSelectTab = viewModel::selectTab,
-            onCreateRoomClick = viewModel::openCreateRoomModal,
-          )
         }
       }
     }
@@ -542,6 +546,7 @@ private fun OyeVibeBottomNavBar(
   Row(
     modifier = Modifier
       .fillMaxWidth()
+      .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
       .background(
         Brush.verticalGradient(
           colors = listOf(
